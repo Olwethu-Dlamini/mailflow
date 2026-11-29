@@ -91,11 +91,21 @@ def test_the_overview_shows_what_n8n_runs(world):
     assert overview["error"] is None
     assert [m["label"] for m in overview["mailboxes"]] == ["22112002", "hello@", "press@", "sponsors@"]
     hello = mailbox(overview, "hello@")
-    assert hello["active"] is True and hello["managed"] is False and hello["last_run"].startswith("2026-11-26")
+    assert hello["active"] is True and hello["managed"] is False and hello["last_email"] is None
+    # The newest email of a mailbox comes from the emails table (n8n may keep no run history).
+    assert mailbox(overview, "22112002")["last_email"] == "2026-11-19T09:00:00Z"
     assert mailbox(overview, "press@")["active"] is False
     assert overview["ai"] == {"provider": "ollama", "model": "mistral:latest", "credential": "Ollama (local)"}
     assert overview["alerts"] == {"chat_id": "100200300", "credential": "Team alerts bot"}
     assert overview["credentials"]["telegramApi"] == [{"id": "cred-tg", "name": "Team alerts bot"}]
+
+
+def test_when_the_emails_cannot_be_read_the_last_email_is_unknown_not_none(world):
+    client, _, engine, _ = world
+    engine.down = True
+    overview = client().get("/api/integrations").json()
+    assert overview["emails_known"] is False
+    assert mailbox(overview, "hello@")["active"] is True  # the rest still comes from n8n
 
 
 def test_when_n8n_refuses_the_overview_says_why(world):
@@ -185,6 +195,63 @@ def test_pause_resume_and_remove(world):
     assert not [w for w in n8n.workflows.values() if "support@" in w["name"]]
     assert not [c for c in n8n.credentials.values() if "support@" in c["name"]]
     assert mailbox(boss.get("/api/integrations").json(), "support@") is None
+
+
+def trigger_credential(n8n, workflow_id: str) -> dict:
+    trigger = next(n for n in n8n.workflows[workflow_id]["nodes"] if n["type"] == integrations.IMAP_TRIGGER)
+    return trigger["credentials"]["imap"]
+
+
+def test_a_new_sign_in_replaces_the_one_the_app_made(world):
+    client, n8n, *_ = world
+    boss = client()
+    made = boss.post("/api/integrations/mailboxes", json={**IMAP, "password": GOOD_PASSWORD, "label": "support@"}, headers=H).json()
+    old = trigger_credential(n8n, made["workflow_id"])["id"]
+    assert mailbox(boss.get("/api/integrations").json(), "support@")["imap"] == IMAP  # the form opens filled in
+
+    moved = {**IMAP, "host": "mail.example.org", "port": 1993, "user": "help@example.org"}
+    response = boss.put("/api/integrations/mailboxes/support@/imap", json={**moved, "password": GOOD_PASSWORD}, headers=H)
+    assert response.status_code == 200, response.text
+    new = trigger_credential(n8n, made["workflow_id"])
+    assert new["id"] != old and new["id"] in n8n.credentials
+    assert n8n.credentials[new["id"]]["data"]["host"] == "mail.example.org"
+    assert old not in n8n.credentials  # the app made it, so it goes
+    after = mailbox(boss.get("/api/integrations").json(), "support@")
+    assert after["imap"] == moved and after["managed"] is True and after["active"] is True
+    assert GOOD_PASSWORD not in response.text
+
+
+def test_a_new_sign_in_for_a_hand_made_collector_keeps_its_old_credential(world):
+    client, n8n, _, store = world
+    boss = client()
+    response = boss.put("/api/integrations/mailboxes/hello@/imap", json={**IMAP, "password": GOOD_PASSWORD}, headers=H)
+    assert response.status_code == 200, response.text
+    assert trigger_credential(n8n, "coll-hello")["id"] != "cred-hello"
+    assert "cred-hello" in n8n.credentials  # made by hand in n8n: not the app's to delete
+    assert response.json()["managed"] is False  # still cannot be removed from MailFlow
+    assert store.backups("coll-hello")  # the collector as it was is kept
+    # Turning SMTP replies off later keeps what the app knows about this sign-in.
+    boss.delete("/api/integrations/mailboxes/hello@/smtp", headers=H)
+    assert json.loads(store.mailbox("hello@")["imap"])["host"] == IMAP["host"]
+
+
+def test_a_refused_new_sign_in_changes_nothing(world):
+    client, n8n, *_ = world
+    before = json.dumps(n8n.workflows["coll-hello"])
+    response = client().put("/api/integrations/mailboxes/hello@/imap", json={**IMAP, "password": "nope"}, headers=H)
+    assert response.status_code == 400 and "refused the sign-in" in response.json()["error"]
+    assert json.dumps(n8n.workflows["coll-hello"]) == before
+    assert not [call for call in n8n.calls if call[0] != "GET"]
+
+
+def test_a_new_sign_in_n8n_refuses_leaves_no_credential_behind(world):
+    client, n8n, *_ = world
+    n8n.refuse.add(("PUT", "/workflows/coll-hello"))
+    count = len(n8n.credentials)
+    response = client().put("/api/integrations/mailboxes/hello@/imap", json={**IMAP, "password": GOOD_PASSWORD}, headers=H)
+    assert response.status_code == 502
+    assert len(n8n.credentials) == count
+    assert trigger_credential(n8n, "coll-hello")["id"] == "cred-hello"
 
 
 # --- replies over SMTP ------------------------------------------------------------------------------
@@ -360,3 +427,65 @@ def test_alerts_changed_in_one_workflow_only_say_so(world):
     assert response.json()["error"].startswith("MailFlow · Process email already alerts the new chat")
     node = next(n for n in n8n.workflows[PROCESS_ID]["nodes"] if n["type"] == "n8n-nodes-base.telegram")
     assert node["credentials"]["telegramApi"]["id"] in n8n.credentials  # the bot Process email now uses stays
+
+
+# --- the status check -------------------------------------------------------------------------------
+
+
+def checks(boss, area: str) -> dict[str, dict]:
+    result = boss.get("/api/integrations/status")
+    assert result.status_code == 200, result.text
+    return {c["title"]: c for c in result.json()["checks"] if c["area"] == area}
+
+
+def test_the_status_check_reports_each_part(world):
+    client, *_ = world
+    boss = client()
+    assert client("staff").get("/api/integrations/status").status_code == 403
+    result = boss.get("/api/integrations/status").json()
+    assert {c["area"] for c in result["checks"]} >= {"n8n", "AI", "Alerts", "Server", "Mailbox hello@", "Mailbox press@"}
+    by = {(c["area"], c["title"]): c for c in result["checks"]}
+    assert by[("n8n", "Emails table")]["state"] == "ok" and "2 in the last 30 days" in by[("n8n", "Emails table")]["detail"]
+    assert by[("n8n", "n8n API key")]["state"] == "ok"
+    assert by[("Mailbox press@", "Collecting")]["state"] == "warn" and by[("Mailbox press@", "Collecting")]["fix"] == "mailboxes"
+    assert by[("AI", "AI sorting")]["state"] == "ok" and "mistral:latest" in by[("AI", "AI sorting")]["detail"]
+    assert by[("Alerts", "Telegram alerts")]["state"] == "ok" and "100200300" in by[("Alerts", "Telegram alerts")]["detail"]
+    assert by[("Server", "Cleanup")]["state"] == "ok" and by[("Server", "Secret key")]["state"] == "ok"
+
+
+def test_a_quiet_mailbox_points_to_its_sign_in_unless_it_was_just_connected(world):
+    client, *_ = world
+    boss = client()
+    hello = checks(boss, "Mailbox hello@")["Collecting"]  # on, and no email from it in the table
+    assert hello["state"] == "warn" and (hello["fix"], hello["mailbox"]) == ("signin", "hello@")
+    boss.post("/api/integrations/mailboxes", json={**IMAP, "password": GOOD_PASSWORD, "label": "support@"}, headers=H)
+    support = checks(boss, "Mailbox support@")["Collecting"]
+    assert support["state"] == "ok" and "No email in the last 30 days" in support["detail"]
+
+
+def test_the_status_check_tries_the_saved_smtp_sign_in(world, monkeypatch):
+    client, *_ = world
+    boss = client()
+    assert boss.put("/api/integrations/mailboxes/22112002/smtp", json={**SMTP, "password": GOOD_PASSWORD}, headers=H).status_code == 200
+    assert checks(boss, "Mailbox 22112002")["Replies over SMTP"]["state"] == "ok"
+    monkeypatch.setattr(demo_n8n, "GOOD_PASSWORD", "changed-at-the-provider")  # the password was changed elsewhere
+    replies = checks(boss, "Mailbox 22112002")["Replies over SMTP"]
+    assert replies["state"] == "fail" and "refused the sign-in" in replies["detail"]
+    assert (replies["fix"], replies["mailbox"]) == ("replies", "22112002")
+
+
+def test_the_status_check_warns_when_the_ai_cannot_sort(world):
+    client, _, engine, _ = world
+    for row in engine.rows:
+        row["sorted_by"] = "unsorted"
+    ai = checks(client(), "AI")["AI sorting"]
+    assert ai["state"] == "warn" and "2 of the last 2" in ai["detail"] and ai["fix"] == "ai"
+
+
+def test_the_status_check_says_what_is_down(world):
+    client, n8n, engine, _ = world
+    engine.down = True
+    n8n.refuse.add(("GET", "/workflows"))
+    result = client().get("/api/integrations/status").json()["checks"]
+    states = {(c["area"], c["title"]): c["state"] for c in result}
+    assert states == {("n8n", "Emails table"): "fail", ("n8n", "n8n API key"): "fail", ("Server", "Secret key"): "ok"}

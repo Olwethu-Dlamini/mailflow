@@ -58,6 +58,9 @@ class FakeEngine:
         self._check()
         return self.rows
 
+    async def fresh_rows(self):
+        return await self.recent_rows()
+
     async def get_row(self, row_id):
         self._check()
         return next((r for r in self.rows if r["id"] == row_id), None)

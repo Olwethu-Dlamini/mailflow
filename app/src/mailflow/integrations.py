@@ -24,6 +24,8 @@ from .config import Settings
 
 PROCESS_NAME = "MailFlow · Process email"
 ERRORS_NAME = "MailFlow · Errors"
+REPLY_NAME = "MailFlow · Reply"
+CLEANUP_NAME = "MailFlow · Cleanup"
 SORT_NODE = "Sort with AI"
 MODEL_NODE = "AI model"
 IMAP_TRIGGER = "n8n-nodes-base.emailReadImap"
@@ -169,12 +171,6 @@ class N8nAdmin:
     async def delete_credential(self, credential_id: str) -> None:
         await self._call("DELETE", f"/credentials/{credential_id}")
 
-    async def last_run(self, workflow_id: str) -> str | None:
-        """When the workflow last ran (for a collector: last collected an email), or None."""
-        body = await self._call("GET", "/executions", params={"workflowId": workflow_id, "limit": "1"})
-        runs = body.get("data", [])
-        return runs[0].get("startedAt") if runs else None
-
     async def by_name(self, name: str) -> dict:
         found = next((w for w in await self.workflows() if w.get("name") == name), None)
         if found is None:
@@ -203,6 +199,21 @@ def collector_label(workflow: dict, process_id: str) -> str | None:
                 if field.get("name") == "mailbox":
                     return str(field.get("value", ""))
     return None
+
+
+def imap_credential(workflow: dict) -> dict:
+    """The IMAP credential ({id, name}) a collector signs in with, or {}."""
+    trigger = next((n for n in workflow.get("nodes", []) if n.get("type") == IMAP_TRIGGER), {})
+    return (trigger.get("credentials") or {}).get("imap", {})
+
+
+def with_imap(workflow: dict, credential: dict) -> dict:
+    """A copy of the collector that signs in with `credential`; everything else stays as it was."""
+    changed = copy.deepcopy(workflow)
+    for node in changed.get("nodes", []):
+        if node.get("type") == IMAP_TRIGGER:
+            node["credentials"] = {"imap": {"id": credential["id"], "name": credential["name"]}}
+    return changed
 
 
 def _sent_since(day: date) -> str:

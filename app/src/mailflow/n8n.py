@@ -120,6 +120,11 @@ class Engine:
             return self._cache[1]
         return await reading
 
+    async def fresh_rows(self) -> list[dict]:
+        """Like recent_rows, but read from n8n now (sharing a read already under way), never an
+        older copy: for the status check, which must see the table as it is."""
+        return await self._read_once()
+
     async def _read(self) -> list[dict]:
         started = self._clock()
         now = self._now().astimezone(UTC)

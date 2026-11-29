@@ -581,7 +581,7 @@ def create_app(
         return {"ok": True}
 
     integrations_api.add_routes(
-        app, admin_user=admin_user, store=store, n8n=n8n_admin, outside=outside, vault=vault, clock=clock,
+        app, admin_user=admin_user, store=store, n8n=n8n_admin, engine=engine, outside=outside, vault=vault, clock=clock,
         reply_mailboxes=REPLY_MAILBOXES,
     )
 

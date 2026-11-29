@@ -53,17 +53,26 @@ now belongs at once.
 
 ## Integrations (admins)
 
-**Integrations** in the account menu, three tabs. Each checks what it can before it changes
+**Integrations** in the account menu, four tabs. Each checks what it can before it changes
 anything in n8n, and removes what it made if n8n refuses a later step.
 
-![The Integrations dialog, Mailboxes tab](../docs/images/app/integrations.png)
+![The Integrations dialog, Status tab](../docs/images/app/integrations-status.png)
 
+- **Status** (opens first). One check of everything, green, amber or red: the emails table and
+  the n8n API key; for each mailbox, whether it collects (paused, or no email for 3 days) and how
+  it replies (the saved SMTP sign-in is tried there and then; for Gmail, whether n8n's Reply
+  workflow is on); the AI (how many of the last 50 emails it could not sort); the Telegram alerts;
+  the Errors and Cleanup workflows; the secret key. **Fix** on a red or amber row opens the form
+  that puts it right. Run it after any change, or when something seems off.
 - **Mailboxes.** What collects into MailFlow (any n8n workflow that reads IMAP and runs Process
-  email), whether it is on, and when it last collected. Pause and resume any of them; remove those
-  the app made. **Connect a mailbox**: Gmail, Outlook/Microsoft 365 or another provider (the server
-  is filled in), the sign-in and a password (for Gmail an app password). The app signs in to check,
-  then creates the n8n IMAP credential and a collector built like the hand-made ones, from today
-  or up to 30 days back, and switches it on.
+  email), whether it is on, and when its newest email arrived (from the emails table). Pause and
+  resume any of them; remove those the app made. **Connect a mailbox**: Gmail, Outlook/Microsoft
+  365 or another provider (the server is filled in), the sign-in and a password (for Gmail an app
+  password). The app signs in to check, then creates the n8n IMAP credential and a collector built
+  like the hand-made ones, from today or up to 30 days back, and switches it on. **Sign-in…**
+  changes a mailbox's password, server or account: tested first, then swapped into its collector
+  (saved in `n8n_backups` before); the old n8n credential is deleted only if the app made it. The
+  server, port and sign-in are remembered (never the password), so the form opens filled in.
 - **Replies over SMTP**, for any mailbox: server, port, SSL or STARTTLS, sign-in, password, and the
   address and name replies come from. The app signs in to check, then keeps the password sealed
   with `MAILFLOW_SECRET_KEY` (the deploy script makes one). Replies then leave from the app in the

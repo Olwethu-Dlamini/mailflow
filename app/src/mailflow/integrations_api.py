@@ -20,14 +20,18 @@ from . import integrations as ig
 from . import mailer
 from .integrations import IntegrationError, N8nAdmin
 from .mailer import Smtp
+from .n8n import Engine, EngineDown
 from .store import Store, User
-from .vault import Vault
+from .vault import Vault, VaultLocked
 
 log = logging.getLogger(__name__)
 
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
 MODEL = re.compile(r"[\w.:/@-]{1,100}")
 MAX_SINCE_DAYS = 30
+QUIET_DAYS = 3  # a collecting mailbox with no email for this long gets a warning in the status check
+AI_SAMPLE = 50  # the status check looks at this many newest emails for ones the AI could not sort
+AI_UNSORTED_SHARE = 0.2
 
 
 class ImapLogin(BaseModel):
@@ -94,12 +98,33 @@ def _smtp_public(saved: dict | None) -> dict | None:
     return json.loads(saved["smtp"]) if saved and saved.get("smtp") else None
 
 
+def _imap_json(host: str, port: int, user: str) -> str:
+    return json.dumps({"host": host, "port": port, "user": user})
+
+
+def _received(row: dict) -> float | None:
+    try:
+        return datetime.fromisoformat(str(row.get("received_at"))).timestamp()
+    except ValueError:
+        return None
+
+
+def _ago(seconds: float) -> str:
+    hours = seconds / 3600
+    if hours < 1:
+        return "less than an hour ago"
+    if hours < 48:
+        return f"{int(hours)} h ago"
+    return f"{int(hours // 24)} days ago"
+
+
 def add_routes(
     app: FastAPI,
     *,
     admin_user: Callable,
     store: Store,
     n8n: N8nAdmin,
+    engine: Engine,
     outside: httpx.AsyncClient,
     vault: Vault,
     clock: Callable[[], float],
@@ -120,7 +145,19 @@ def add_routes(
                 found[label] = workflow
         return process, found, workflows
 
-    def _mailbox_json(label: str, workflow: dict | None, last_run: str | None = None) -> dict:
+    async def _last_emails() -> dict[str, str] | None:
+        """When each mailbox's newest email in the list arrived (the emails table, not n8n's run
+        history, which n8n may be set to keep none of); None when the table cannot be read."""
+        try:
+            rows = await engine.recent_rows()
+        except EngineDown:
+            return None
+        newest: dict[str, str] = {}
+        for row in rows:  # newest first
+            newest.setdefault(str(row.get("mailbox") or ""), str(row.get("received_at") or ""))
+        return newest
+
+    def _mailbox_json(label: str, workflow: dict | None, last_email: str | None = None) -> dict:
         saved = store.mailbox(label)
         smtp = _smtp_public(saved)
         return {
@@ -130,7 +167,8 @@ def add_routes(
             "active": bool(workflow and workflow.get("active")),
             # Only what the app made can be removed from here; hand-made ones are paused at most.
             "managed": bool(saved and workflow and saved.get("workflow_id") == workflow["id"]),
-            "last_run": last_run,
+            "last_email": last_email,
+            "imap": json.loads(saved["imap"]) if saved and saved.get("imap") else None,
             "smtp": smtp,
             "replies": "smtp" if smtp else ("gmail" if label in reply_mailboxes else None),
         }
@@ -154,14 +192,16 @@ def add_routes(
             "alerts": None,
             "credentials": {},
             "error": None,
+            "emails_known": True,  # False: the emails table could not be read, so "last email" is unknown
         }
         try:
             process, found, workflows = await _collectors()
-            labels = sorted(found)
-            runs = await asyncio.gather(*(n8n.last_run(found[label]["id"]) for label in labels))
-            result["mailboxes"] = [_mailbox_json(label, found[label], run) for label, run in zip(labels, runs, strict=True)]
+            last = await _last_emails()
+            result["emails_known"] = last is not None
+            last = last or {}
+            result["mailboxes"] = [_mailbox_json(label, found[label], last.get(label)) for label in sorted(found)]
             # SMTP saved for a mailbox whose collector is gone from n8n: still sending, so still shown.
-            result["mailboxes"] += [_mailbox_json(label, None) for label in store.smtp_labels() if label not in found]
+            result["mailboxes"] += [_mailbox_json(label, None, last.get(label)) for label in store.smtp_labels() if label not in found]
             result["ai"] = ig.current_model(process)
             errors = next((w for w in workflows if w.get("name") == ig.ERRORS_NAME), None)
             result["alerts"] = ig.current_alerts([process, *([errors] if errors else [])])
@@ -171,6 +211,7 @@ def add_routes(
             }
         except IntegrationError as error:
             result["error"] = str(error)
+            result["emails_known"] = False
             # What the app knows by itself, so SMTP replies can still be seen and switched off.
             result["mailboxes"] = [_mailbox_json(label, None) for label in sorted(store.mailboxes())]
         return result
@@ -211,7 +252,7 @@ def add_routes(
                 del workflow["settings"]["errorWorkflow"]
             workflow_id = await n8n.create_workflow(workflow)
             await n8n.set_active(workflow_id, True)
-            store.save_collector(label, workflow_id, credential["id"], admin.id, clock())
+            store.save_collector(label, workflow_id, credential["id"], _imap_json(host, body.port, user), admin.id, clock())
         except Exception:
             await _undo_mailbox(workflow_id, credential["id"])
             raise
@@ -234,6 +275,40 @@ def add_routes(
             await n8n.delete_credential(credential_id)
         except IntegrationError as error:
             log.warning("an unused IMAP credential stayed in n8n (%s): %s", credential_id, error)
+
+    @app.put("/api/integrations/mailboxes/{label}/imap")
+    async def set_imap(label: str, body: ImapLogin, admin: User = Depends(admin_user)):
+        """A new IMAP sign-in for a mailbox (a new password, server or account): tested, then swapped
+        into its collector; the old sign-in goes if the app made it."""
+        host = _host(body.host, body.port)
+        user, password = _plain(body.user.strip(), "sign-in"), _plain(body.password, "password")
+        listed = await _collector(label)
+        await asyncio.to_thread(mailer.check_imap, host, body.port, user, password)
+        workflow = await n8n.workflow(listed["id"])
+        old = ig.imap_credential(workflow).get("id")
+        stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
+        credential = await n8n.create_credential(
+            f"MailFlow · {label} IMAP ({stamp})",
+            "imap",
+            {"user": user, "password": password, "host": host, "port": body.port, "secure": True, "allowUnauthorizedCerts": False},
+        )
+        try:
+            changed = ig.with_imap(workflow, credential)
+            store.backup_workflow(workflow["id"], json.dumps(workflow), admin.id, clock())
+            await n8n.update_workflow(changed)
+        except IntegrationError:
+            await _drop_if_unused(credential["id"], [workflow["id"]])
+            raise
+        saved = store.mailbox(label)
+        store.save_imap(label, credential["id"], _imap_json(host, body.port, user), admin.id, clock())
+        # A sign-in made by hand in n8n stays there (unused now); one the app made is deleted.
+        if old and saved and saved.get("credential_id") == old:
+            try:
+                await n8n.delete_credential(old)
+            except IntegrationError as error:
+                log.warning("the old IMAP credential of %s stayed in n8n: %s", label, error)
+        log.info("%s changed the IMAP sign-in of %s (%s@%s)", admin.email, label, user, host)
+        return _mailbox_json(label, changed, (await _last_emails() or {}).get(label))
 
     async def _switch(label: str, active: bool, admin: User) -> dict:
         workflow = await _collector(label)
@@ -415,3 +490,115 @@ def add_routes(
             raise
         log.info("%s sent the alerts to Telegram chat %s", admin.email, chat_id)
         return ig.current_alerts(changed)
+
+    # one check of everything, for the Status tab
+
+    @app.get("/api/integrations/status")
+    async def status(admin: User = Depends(admin_user)):
+        """Each part MailFlow needs, as {area, state: ok | warn | fail | info, title, detail, fix, mailbox}:
+        `fix` names where it is put right (a tab, or a mailbox's "signin" or "replies" form).
+        Reads only, except the SMTP sign-ins it tries."""
+        checks: list[dict] = []
+        now = clock()
+
+        def add(area: str, state: str, title: str, detail: str, fix: str | None = None, mailbox: str | None = None) -> None:
+            checks.append({"area": area, "state": state, "title": title, "detail": detail, "fix": fix, "mailbox": mailbox})
+
+        def done() -> dict:
+            add("Server", "ok" if vault.ready else "warn", "Secret key",
+                "Set: SMTP passwords are kept encrypted." if vault.ready
+                else "MAILFLOW_SECRET_KEY is not set, so SMTP replies cannot be saved. The deploy script makes one.")
+            return {"checks": checks, "at": datetime.fromtimestamp(now, UTC).isoformat()}
+
+        rows: list[dict] | None = None
+        try:
+            rows = await engine.fresh_rows()  # not the page's cached copy: the table as it is now
+            add("n8n", "ok", "Emails table", f"MailFlow reads the emails from n8n: {len(rows)} in the last 30 days.")
+        except EngineDown as error:
+            add("n8n", "fail", "Emails table",
+                f"MailFlow cannot read the emails ({error}). Check N8N_URL, N8N_API_KEY and N8N_TABLE_ID in the server's .env.")
+        try:
+            process, found, workflows = await _collectors()
+            credentials = await n8n.credentials()
+        except IntegrationError as error:
+            add("n8n", "fail", "n8n API key", str(error))
+            return done()
+        add("n8n", "ok", "n8n API key", "MailFlow can read and change the workflows and saved logins.")
+
+        newest: dict[str, float] = {}
+        for row in rows or []:  # newest first
+            received = _received(row)
+            if received is not None:
+                newest.setdefault(str(row.get("mailbox") or ""), received)
+        named = {w.get("name"): w for w in workflows}
+        reply = named.get(ig.REPLY_NAME)
+        smtp_labels = store.smtp_labels()
+
+        async def smtp_check(label: str) -> str | None:
+            """None when the saved SMTP sign-in works, else why not."""
+            saved = store.mailbox(label) or {}
+            try:
+                smtp = Smtp(**json.loads(saved["smtp"]))
+                await asyncio.to_thread(mailer.check_smtp, smtp, vault.open(saved["smtp_secret"]))
+            except (mailer.MailError, VaultLocked) as error:
+                return str(error)
+            return None
+
+        labels = sorted(set(found) | set(smtp_labels))
+        smtp_errors = dict(zip(smtp_labels, await asyncio.gather(*(smtp_check(label) for label in smtp_labels)), strict=True))
+        for label in labels:
+            area = f"Mailbox {label}"
+            workflow = found.get(label)
+            last = newest.get(label)
+            seen = f"Last email {_ago(now - last)}." if last else "No email in the last 30 days."
+            # Set up or changed in the last few days: no email yet is no sign of trouble.
+            changed_at = (store.mailbox(label) or {}).get("updated_at") or 0.0
+            quiet = (last is None or now - last > QUIET_DAYS * 86400) and now - changed_at > QUIET_DAYS * 86400
+            if workflow is None:
+                add(area, "warn", "Collecting", "No collector in n8n: no email from it comes in.", "mailboxes")
+            elif not workflow.get("active"):
+                add(area, "warn", "Collecting", f"Paused: no new email is collected. {seen}", "mailboxes")
+            elif rows is not None and quiet:
+                add(area, "warn", "Collecting", f"On, but quiet. {seen} If mail did arrive, check its sign-in.", "signin", label)
+            else:
+                add(area, "ok", "Collecting", f"On. {seen}" if rows is not None else "On.")
+            if label in smtp_errors:
+                error = smtp_errors[label]
+                add(area, "fail" if error else "ok", "Replies over SMTP", error or "The SMTP server accepted the sign-in just now.",
+                    "replies", label)
+            elif label in reply_mailboxes:
+                ok = bool(reply and reply.get("active"))
+                add(area, "ok" if ok else "fail", "Replies through Gmail",
+                    "n8n's Reply workflow is on." if ok else f"n8n's '{ig.REPLY_NAME}' workflow is off or missing: turn it on, or set up SMTP.",
+                    "replies", label)
+            else:
+                add(area, "info", "Replies", "Answered from your mail app: set up SMTP to reply from MailFlow.", "replies", label)
+
+        model = ig.current_model(process)
+        if not model["model"]:
+            add("AI", "fail", "AI model", "No model is attached to 'Sort with AI' in Process email.", "ai")
+        else:
+            label = ig.PROVIDERS[model["provider"]].label if model["provider"] in ig.PROVIDERS else model["provider"]
+            sample = (rows or [])[:AI_SAMPLE]
+            unsorted = sum(1 for row in sample if row.get("sorted_by") == "unsorted")
+            if sample and unsorted / len(sample) > AI_UNSORTED_SHARE:
+                add("AI", "warn", "AI sorting", f"{label} · {model['model']}: {unsorted} of the last {len(sample)} emails could not be sorted. "
+                    "Check the key, or choose another model.", "ai")
+            else:
+                result = f": sorted {len(sample) - unsorted} of the last {len(sample)} emails." if sample else "."
+                add("AI", "ok", "AI sorting", f"{label} · {model['model']}{result}")
+
+        errors = named.get(ig.ERRORS_NAME)
+        alerts = ig.current_alerts([process, *([errors] if errors else [])])
+        bots = {c["name"] for c in credentials if c["type"] == "telegramApi"}
+        if alerts["chat_id"] and alerts["credential"] in bots:
+            add("Alerts", "ok", "Telegram alerts", f"New P1 emails and failures go to chat {alerts['chat_id']}.")
+        else:
+            add("Alerts", "warn", "Telegram alerts", "Not set up: nobody hears about a new P1 email or a failure.", "alerts")
+        if not errors:
+            add("Alerts", "warn", "Failures", f"'{ig.ERRORS_NAME}' is not in n8n: a failing workflow goes unnoticed.")
+        cleanup = named.get(ig.CLEANUP_NAME)
+        ok = bool(cleanup and cleanup.get("active"))
+        add("Server", "ok" if ok else "warn", "Cleanup",
+            "Emails older than 90 days are deleted every day." if ok else f"'{ig.CLEANUP_NAME}' is off or missing: old emails are kept.")
+        return done()

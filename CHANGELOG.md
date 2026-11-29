@@ -4,6 +4,13 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- Integrations opens on a new **Status** tab: one check of n8n, each mailbox (SMTP sign-ins are
+  tried), the AI, the alerts and the cleanup, in green, amber or red, with a Fix button that opens
+  the right form.
+- A mailbox's IMAP sign-in (password, server or account) can be changed from Integrations; it is
+  tested before it replaces the old one. Reply settings start from the known sign-in.
+- "Last email" for each mailbox now comes from the emails table; n8n may keep no run history, which
+  left it reading "No email yet".
 - The welcome page shows the real product (light or dark, as the device prefers).
 - On a phone, the open email's Waiting and Done buttons show as icons so the bar fits.
 - The sign-in page no longer says replies are Gmail-only.

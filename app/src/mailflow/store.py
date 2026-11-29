@@ -51,7 +51,8 @@ CREATE INDEX IF NOT EXISTS activity_row ON activity(row_id, at);
 CREATE TABLE IF NOT EXISTS mailboxes (
     label TEXT PRIMARY KEY,
     workflow_id TEXT,      -- the collector the app made in n8n (NULL: made by hand in n8n)
-    credential_id TEXT,    -- its IMAP credential in n8n
+    credential_id TEXT,    -- its IMAP credential in n8n, when the app made it
+    imap TEXT,             -- JSON {host, port, user} of that IMAP sign-in (never the password)
     smtp TEXT,             -- JSON (mailer.Smtp) when replies leave over SMTP, else NULL
     smtp_secret BLOB,      -- that SMTP password, sealed (vault.py)
     updated_by INTEGER REFERENCES users(id),
@@ -69,6 +70,7 @@ NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on th
 # Added after the first release: an existing users table gets the column on start.
 GOOGLE_SUB = "ALTER TABLE users ADD COLUMN google_sub TEXT"
 GOOGLE_SUB_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL"
+MAILBOX_IMAP = "ALTER TABLE mailboxes ADD COLUMN imap TEXT"
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
 BACKUPS_KEPT = 50
 
@@ -104,6 +106,8 @@ class Store:
             if "google_sub" not in {row["name"] for row in self._db.execute("PRAGMA table_info(users)")}:
                 self._db.execute(GOOGLE_SUB)
             self._db.execute(GOOGLE_SUB_INDEX)
+            if "imap" not in {row["name"] for row in self._db.execute("PRAGMA table_info(mailboxes)")}:
+                self._db.execute(MAILBOX_IMAP)
 
     def _run(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -273,12 +277,21 @@ class Store:
         rows = self._run("SELECT * FROM mailboxes WHERE label = ?", (label,))
         return dict(rows[0]) if rows else None
 
-    def save_collector(self, label: str, workflow_id: str, credential_id: str, by: int, now: float) -> None:
+    def save_collector(self, label: str, workflow_id: str, credential_id: str, imap_json: str, by: int, now: float) -> None:
         self._run(
-            "INSERT INTO mailboxes (label, workflow_id, credential_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO mailboxes (label, workflow_id, credential_id, imap, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(label) DO UPDATE SET workflow_id = excluded.workflow_id, credential_id = excluded.credential_id,"
+            " imap = excluded.imap, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+            (label, workflow_id, credential_id, imap_json, by, now),
+        )
+
+    def save_imap(self, label: str, credential_id: str, imap_json: str, by: int, now: float) -> None:
+        """A new IMAP sign-in for a collector, made by the app; who made the collector is unchanged."""
+        self._run(
+            "INSERT INTO mailboxes (label, credential_id, imap, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(label) DO UPDATE SET credential_id = excluded.credential_id, imap = excluded.imap,"
             " updated_by = excluded.updated_by, updated_at = excluded.updated_at",
-            (label, workflow_id, credential_id, by, now),
+            (label, credential_id, imap_json, by, now),
         )
 
     def save_smtp(self, label: str, smtp_json: str, sealed: bytes, by: int, now: float) -> None:
@@ -291,7 +304,7 @@ class Store:
 
     def drop_smtp(self, label: str) -> None:
         self._run("UPDATE mailboxes SET smtp = NULL, smtp_secret = NULL WHERE label = ?", (label,))
-        self._run("DELETE FROM mailboxes WHERE label = ? AND workflow_id IS NULL", (label,))
+        self._run("DELETE FROM mailboxes WHERE label = ? AND workflow_id IS NULL AND credential_id IS NULL", (label,))
 
     def drop_mailbox(self, label: str) -> None:
         self._run("DELETE FROM mailboxes WHERE label = ?", (label,))

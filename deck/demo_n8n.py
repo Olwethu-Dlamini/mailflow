@@ -88,9 +88,12 @@ class FakeN8n:
             "coll-hello": _collector("coll-hello", "hello@", {"id": "cred-hello", "name": "MailFlow · hello@ IMAP"}),
             "coll-sponsors": _collector("coll-sponsors", "sponsors@", {"id": "cred-sponsors", "name": "MailFlow · sponsors@ IMAP"}),
             "coll-press": _collector("coll-press", "press@", {"id": "cred-press", "name": "MailFlow · press@ IMAP"}),
+            "reply0000000001": {"id": "reply0000000001", "name": "MailFlow · Reply", "active": True,
+                                "settings": {"executionOrder": "v1"}, "nodes": [], "connections": {}},
+            "clean0000000001": {"id": "clean0000000001", "name": "MailFlow · Cleanup", "active": True,
+                                "settings": {"executionOrder": "v1"}, "nodes": [], "connections": {}},
         }
         self.workflows["coll-press"]["active"] = False
-        self.runs = {"coll-hello": "2026-11-26T09:41:00.000Z", "coll-sponsors": "2026-11-25T16:02:00.000Z"}
         self.calls: list[tuple[str, str]] = []
         self.refuse = set()  # (method, path start) answered 500, to test what happens when n8n fails midway
         self.unpublishing: dict[str, int] = {}  # workflow id → DELETEs still answered 409
@@ -114,9 +117,6 @@ class FakeN8n:
             return answer
         if parts[0] == "credentials":
             return self._credentials(method, parts[1:], body)
-        if parts[0] == "executions":
-            started = self.runs.get(request.url.params.get("workflowId", ""))
-            return self._answer(200, {"data": [{"startedAt": started}] if started else [], "nextCursor": None})
         return self._answer(404, {"message": "not found"})
 
     def _workflows(self, method: str, rest: list[str], body) -> httpx.Response:
