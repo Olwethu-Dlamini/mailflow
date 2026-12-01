@@ -22,7 +22,7 @@ it, approve, and the session opens. The link expires after a few minutes; run `s
 On `ai`:
 
 ```bash
-git -C /opt/mailflow log -1 --format='%h %ad %s' --date=short   # the version running now
+sudo git -C /opt/mailflow log -1 --format='%h %ad %s' --date=short   # the version running now
 sudo docker ps --filter name=mailflow --format '{{.Names}}  {{.Status}}'
 df -h /                                                         # room for a Docker build
 curl -fsS http://10.0.0.31:3100/healthz && echo                 # the app answers
@@ -30,6 +30,10 @@ curl -fsS http://10.0.0.31:3100/healthz && echo                 # the app answer
 
 Expected: a commit from 20 Nov (before this update), `mailflow  Up … (healthy)`, and `{"ok":true}`
 from `/healthz`.
+
+Paste these one line at a time: pasted together over SSH they can run into each other. The checkout
+belongs to root, so `git` needs `sudo` there (without it git stops with "dubious ownership"; do not
+add a `safe.directory` exception for it).
 
 ## 3. Run the update
 
