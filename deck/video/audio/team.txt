@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Under Team, admins add people, choose whether they are staff or admin, reset a password, or switch an account off.

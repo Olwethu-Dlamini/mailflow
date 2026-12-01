@@ -1,1 +1,1 @@
-en-US-AndrewNeural	The AI that sorts the mail runs on our own server by default, so email stays in-house. It can be switched to a cloud provider here, and keys are checked before they are used.
+en-US-AndrewNeural	The AI model is the part that reads each email. By default it runs on our own server, so email stays in-house. If a cloud model is wanted, there are nine providers, including OpenRouter, one key for hundreds of models. Each model shows its price and how much text it can read, the recommended ones are on top, and keys are checked before they are used.

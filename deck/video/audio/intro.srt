@@ -1,0 +1,16 @@
+1
+00:00:00,100 --> 00:00:03,044
+MailFlow is a shared inbox for small teams.
+
+2
+00:00:02,994 --> 00:00:10,037
+Every mailbox the team uses, like hello, sponsors and press, lands in one queue, sorted by topic and urgency.
+
+3
+00:00:10,037 --> 00:00:14,785
+The urgent email is never buried, and nobody answers the same person twice.
+
+4
+00:00:14,785 --> 00:00:18,307
+This tour shows what the team sees, and then what an admin sets up.
+

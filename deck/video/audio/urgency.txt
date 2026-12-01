@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Each email gets one of three urgencies. High means answer today: safety, deadlines and money. Medium means within a day. Low means no rush, or no answer needed. An email turns red when it waits too long: four hours for High, a day for Medium.

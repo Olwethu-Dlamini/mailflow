@@ -1,1 +1,1 @@
-en-US-AndrewNeural	Opening an email shows what the AI found: a one-line summary, the topic, the priority, and a suggested next step. This harassment report was flagged as a P1 code-of-conduct issue.
+en-US-AndrewNeural	Opening an email shows a one-line summary, the topic, who sent it, whether it needs a reply, and a suggested next step. Below that is the message itself, and the reply box.

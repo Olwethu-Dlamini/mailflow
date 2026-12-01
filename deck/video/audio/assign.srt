@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:05,027
+An admin can also give an email to someone else, or to nobody, from the same menu.
+
+2
+00:00:04,977 --> 00:00:07,429
+The person it is given to finds it under Mine.
+

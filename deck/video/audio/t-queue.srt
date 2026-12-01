@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:01,914
+Each email arrives sorted.
+
+2
+00:00:01,864 --> 00:00:08,102
+High, Medium or Low, with a one-line summary and the next step, so the urgent ones are always on top.
+

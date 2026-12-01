@@ -7,9 +7,14 @@ cd "$(dirname "$0")"
 mkdir -p audio
 python3 - <<'PY' > audio/list.tsv
 from narration import SCENES, VOICE
-for name, text in SCENES:
+for name, _chapter, text in SCENES:
     print(f"{VOICE}\t{name}\t{text}")
 PY
+# Clips of scenes that are gone from narration.py go too.
+for file in audio/*.txt; do
+  name=$(basename "$file" .txt)
+  cut -f2 audio/list.tsv | grep -qxF "$name" || rm -f "audio/$name".{mp3,srt,txt}
+done
 while IFS=$'\t' read -r voice name text; do
   ok() { ffprobe -v error -show_entries format=duration -of csv=p=0 "audio/$name.mp3" 2>/dev/null; }
   stamp=$(printf '%s\t%s\n' "$voice" "$text")

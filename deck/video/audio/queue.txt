@@ -1,1 +1,1 @@
-en-US-AndrewNeural	After signing in, the queue opens on Needs reply. Urgent P1 emails come first, then the oldest, so nothing important waits. The counts on the left show the workload at a glance.
+en-US-AndrewNeural	The queue opens on Needs reply. High-priority emails come first, then the oldest. On the left are the views: Needs reply, Mine, High priority, Waiting on customer, Done and Everything, each with a count, and every mailbox below them.

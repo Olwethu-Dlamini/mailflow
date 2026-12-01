@@ -1,0 +1,20 @@
+1
+00:00:00,100 --> 00:00:02,407
+Each email gets one of three urgencies.
+
+2
+00:00:02,357 --> 00:00:05,662
+High means answer today: safety, deadlines and money.
+
+3
+00:00:05,662 --> 00:00:07,345
+Medium means within a day.
+
+4
+00:00:07,345 --> 00:00:09,917
+Low means no rush, or no answer needed.
+
+5
+00:00:09,917 --> 00:00:14,869
+An email turns red when it waits too long: four hours for High, a day for Medium.
+

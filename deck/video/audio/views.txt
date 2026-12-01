@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Waiting on customer holds the emails that were answered and wait for the other side. Done holds the finished ones. Everything shows all of them, and Reopen puts an email back in the queue.

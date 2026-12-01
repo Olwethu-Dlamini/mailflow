@@ -1,0 +1,1 @@
+en-US-AndrewNeural	MailFlow is a shared inbox for small teams. Every mailbox the team uses, like hello, sponsors and press, lands in one queue, sorted by topic and urgency. The urgent email is never buried, and nobody answers the same person twice. This tour shows what the team sees, and then what an admin sets up.

@@ -1,0 +1,4 @@
+1
+00:00:00,100 --> 00:00:06,999
+Under Team, admins add people, choose whether they are staff or admin, reset a password, or switch an account off.
+

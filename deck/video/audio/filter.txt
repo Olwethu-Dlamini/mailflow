@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Search finds any email in the last thirty days, and the sidebar narrows the list to one mailbox.

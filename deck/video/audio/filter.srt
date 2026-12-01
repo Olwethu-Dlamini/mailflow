@@ -1,0 +1,4 @@
+1
+00:00:00,100 --> 00:00:05,592
+Search finds any email in the last thirty days, and the sidebar narrows the list to one mailbox.
+

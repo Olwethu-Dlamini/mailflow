@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Admins add a mailbox in a minute: pick the provider, then type the address and an app password. MailFlow tests the sign-in before anything changes, starts collecting, and replies go out from the same address.

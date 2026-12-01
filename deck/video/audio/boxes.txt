@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Each mailbox shows whether it is collecting, when its last email arrived, and how its replies go out.

@@ -1,8 +1,16 @@
 1
-00:00:00,100 --> 00:00:05,184
-The AI that sorts the mail runs on our own server by default, so email stays in-house.
+00:00:00,100 --> 00:00:03,104
+The AI model is the part that reads each email.
 
 2
-00:00:05,134 --> 00:00:09,461
-It can be switched to a cloud provider here, and keys are checked before they are used.
+00:00:03,054 --> 00:00:06,876
+By default it runs on our own server, so email stays in-house.
+
+3
+00:00:06,876 --> 00:00:13,006
+If a cloud model is wanted, there are nine providers, including OpenRouter, one key for hundreds of models.
+
+4
+00:00:13,006 --> 00:00:19,977
+Each model shows its price and how much text it can read, the recommended ones are on top, and keys are checked before they are used.
 

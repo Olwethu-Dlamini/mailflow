@@ -1,0 +1,1 @@
+en-US-AndrewNeural	An admin can also give an email to someone else, or to nobody, from the same menu. The person it is given to finds it under Mine.

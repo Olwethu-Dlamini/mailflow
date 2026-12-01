@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:03,910
+Then it starts collecting, and replies go out from the same address.
+
+2
+00:00:03,860 --> 00:00:07,862
+Each mailbox can be paused, its sign-in changed, or removed.
+

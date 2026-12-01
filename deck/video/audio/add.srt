@@ -1,0 +1,16 @@
+1
+00:00:00,100 --> 00:00:02,095
+Adding a mailbox takes a minute.
+
+2
+00:00:02,045 --> 00:00:07,477
+Choose where it lives: Gmail, Microsoft 365, or any other provider.
+
+3
+00:00:07,477 --> 00:00:09,881
+Enter the address and an app password.
+
+4
+00:00:09,881 --> 00:00:15,122
+MailFlow signs in first, so a wrong password is caught here, not discovered days later.
+

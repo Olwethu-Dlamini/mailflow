@@ -1,8 +1,8 @@
-# Made by make.sh on the way to the MP4
-frames/
-frames.txt
-timeline.json
-captions.srt
+# Made by make.sh on the way to the MP4s
+frames-*/
+frames-*.txt
+timeline-*.json
+captions-*.ass
 title.png
 end.png
 fail.png

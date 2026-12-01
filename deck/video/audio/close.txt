@@ -1,1 +1,1 @@
-en-US-AndrewNeural	MailFlow is security-audited, backed up every night, and updated with a single command. One queue, every mailbox, nothing missed.
+en-US-AndrewNeural	That is MailFlow: one queue for every mailbox, sorted, shared, and set up from one page. It runs on our own server, is backed up every night, and updates with a single command.

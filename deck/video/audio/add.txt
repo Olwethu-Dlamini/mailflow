@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Adding a mailbox takes a minute. Choose where it lives: Gmail, Microsoft 365, or any other provider. Enter the address and an app password. MailFlow signs in first, so a wrong password is caught here, not discovered days later.

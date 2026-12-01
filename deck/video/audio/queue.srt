@@ -1,12 +1,12 @@
 1
-00:00:00,100 --> 00:00:03,200
-After signing in, the queue opens on Needs reply.
+00:00:00,100 --> 00:00:02,203
+The queue opens on Needs reply.
 
 2
-00:00:03,150 --> 00:00:07,778
-Urgent P1 emails come first, then the oldest, so nothing important waits.
+00:00:02,153 --> 00:00:05,206
+High-priority emails come first, then the oldest.
 
 3
-00:00:07,778 --> 00:00:10,518
-The counts on the left show the workload at a glance.
+00:00:05,206 --> 00:00:14,761
+On the left are the views: Needs reply, Mine, High priority, Waiting on customer, Done and Everything, each with a count, and every mailbox below them.
 

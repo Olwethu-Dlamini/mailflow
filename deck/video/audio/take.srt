@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:03,273
+To stop double answers, a team member takes the email.
+
+2
+00:00:03,223 --> 00:00:08,896
+Their name shows on it in the queue, it appears under Mine, and every email keeps a short log of who did what.
+

@@ -1,0 +1,4 @@
+1
+00:00:00,100 --> 00:00:04,186
+Add the team as staff or admins, and switch an account off when someone leaves.
+

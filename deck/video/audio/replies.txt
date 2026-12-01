@@ -1,0 +1,1 @@
+en-US-AndrewNeural	For a mailbox added earlier, Replies sets up the outgoing server. The password is checked first, then stored encrypted, and replies leave from that address in the same conversation.

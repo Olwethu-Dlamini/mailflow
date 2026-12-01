@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:02,035
+Each person has their own account.
+
+2
+00:00:01,985 --> 00:00:07,237
+They sign in with their email and password, or with Google when the organisation turns that on.
+

@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Add the team as staff or admins, and switch an account off when someone leaves.

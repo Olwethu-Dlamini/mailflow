@@ -1,8 +1,0 @@
-1
-00:00:00,100 --> 00:00:03,513
-Replies can go out over SMTP from any mailbox.
-
-2
-00:00:03,463 --> 00:00:06,215
-The password is checked, then stored encrypted.
-

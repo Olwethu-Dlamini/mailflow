@@ -1,0 +1,4 @@
+1
+00:00:00,100 --> 00:00:05,857
+Each mailbox shows whether it is collecting, when its last email arrived, and how its replies go out.
+

@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:04,150
+For a mailbox added earlier, Replies sets up the outgoing server.
+
+2
+00:00:04,100 --> 00:00:10,278
+The password is checked first, then stored encrypted, and replies leave from that address in the same conversation.
+

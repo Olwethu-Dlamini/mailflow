@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:04,330
+Waiting on customer holds the emails that were answered and wait for the other side.
+
+2
+00:00:04,280 --> 00:00:05,963
+Done holds the finished ones.
+
+3
+00:00:05,963 --> 00:00:09,641
+Everything shows all of them, and Reopen puts an email back in the queue.
+

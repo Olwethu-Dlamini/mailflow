@@ -1,10 +1,11 @@
-"""Record the MailFlow walkthrough against deck/demo_server.py (made-up emails, stand-in n8n).
+"""Record a MailFlow video (the tour or the teaser) against deck/demo_server.py: made-up emails,
+stand-in n8n, so no real mail is ever on screen.
 
 Run through make.sh, or from the app folder so Playwright and the app are importable:
-  cd app && uv run --group dev python ../deck/video/record.py
+  cd app && uv run --group dev python ../deck/video/record.py tour|teaser
 
-Writes frames/ (CDP screencast JPEGs, 1920x1080) and timeline.json (frame times and when each
-scene's narration starts), which build.py turns into the MP4.
+Writes frames-<video>/ (CDP screencast JPEGs, 1920x1080) and timeline-<video>.json (frame times and
+when each scene's narration starts), which build.py turns into the MP4.
 """
 
 import asyncio
@@ -28,47 +29,26 @@ sys.path.insert(0, str(REPO / "deck"))
 sys.path.insert(0, str(HERE))
 import demo_n8n
 import demo_server
-from narration import SCENES
+from narration import VIDEOS
 
 CHROME = os.environ.get("MAILFLOW_CHROME") or None  # None: Playwright's own Chromium
 VIEW = {"width": 1440, "height": 810}  # x 4/3 = 1920x1080 frames
-PAD = 1.1  # silence after each scene's narration
+PAD = 1.0  # silence after each scene's narration
+ADMIN, PASSWORD = "demo@mailflow.example", "demo-password-123"
 
 
-def durations() -> dict[str, float]:
-    out = {}
-    for name, _ in SCENES:
-        probe = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "csv=p=0",
-                HERE / "audio" / f"{name}.mp3",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        out[name] = float(probe.stdout)
-    return out
+def duration(name: str) -> float:
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", HERE / "audio" / f"{name}.mp3"],
+        capture_output=True, text=True, check=True)
+    return float(probe.stdout)
 
 
 def serve() -> str:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(
-        uvicorn.Config(
-            demo_server.build_app(port),
-            host="127.0.0.1",
-            port=port,
-            log_level="warning",
-        )
-    )
+    server = uvicorn.Server(uvicorn.Config(demo_server.build_app(port), host="127.0.0.1", port=port, log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.02)
@@ -83,15 +63,14 @@ CURSOR = """
     const c = document.createElement('div');
     c.id = '__cursor';
     Object.assign(c.style, {position: 'fixed', left: '0px', top: '0px', width: '22px', height: '22px',
-      marginLeft: '-4px', marginTop: '-3px', zIndex: 2147483647, pointerEvents: 'none',
-      transition: 'transform 120ms ease'});
+      marginLeft: '-4px', marginTop: '-3px', zIndex: 2147483647, pointerEvents: 'none', transition: 'transform 120ms ease'});
     c.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 3 L4 18 L8.2 14.2 L11 20 L13.6 18.8 L10.9 13.2 L16.5 13.2 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
     document.documentElement.appendChild(c);
     const ring = document.createElement('div');
     ring.id = '__ring';
     Object.assign(ring.style, {position: 'fixed', width: '34px', height: '34px', marginLeft: '-17px', marginTop: '-17px',
-      borderRadius: '50%', border: '3px solid rgba(37,99,235,.85)', zIndex: 2147483646, pointerEvents: 'none',
-      opacity: '0', transform: 'scale(.4)', transition: 'opacity 380ms ease, transform 380ms ease'});
+      borderRadius: '50%', border: '3px solid rgba(120,120,130,.85)', zIndex: 2147483646, pointerEvents: 'none',
+      opacity: '0', transform: 'scale(.4)'});
     document.documentElement.appendChild(ring);
     const pos = window.__cursorPos || {x: -50, y: -50};
     c.style.left = pos.x + 'px'; c.style.top = pos.y + 'px';
@@ -115,56 +94,342 @@ CURSOR = """
   document.addEventListener('DOMContentLoaded', make);
 })();
 """
+# The video shows the product, not the first-visit tip in the sidebar.
+NO_TIP = "try { localStorage.setItem('mf-guide-dismissed', '1'); } catch {}"
 
 
 class Recorder:
-    def __init__(self, page, cdp):
-        self.page, self.cdp = page, cdp
+    def __init__(self, page, cdp, out: Path):
+        self.page, self.cdp, self.out = page, cdp, out
         self.frames: list[tuple[float, str]] = []
         self.scenes: list[tuple[str, float]] = []
-        self.mouse = (VIEW["width"] / 2, VIEW["height"] / 2)
-        out = HERE / "frames"
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir()
-        self.out = out
         cdp.on("Page.screencastFrame", self._frame)
 
     def _frame(self, event):
         name = f"{len(self.frames):06d}.jpg"
         (self.out / name).write_bytes(b64decode(event["data"]))
         self.frames.append((event["metadata"]["timestamp"], name))
-        asyncio.ensure_future(
-            self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
-        )
+        asyncio.ensure_future(self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}))
 
     async def start(self):
-        await self.cdp.send(
-            "Page.startScreencast",
-            {"format": "jpeg", "quality": 92, "maxWidth": 1920, "maxHeight": 1080},
-        )
+        await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 92, "maxWidth": 1920, "maxHeight": 1080})
 
     async def stop(self):
         await self.cdp.send("Page.stopScreencast")
 
     async def move(self, x, y, steps=24):
         await self.page.mouse.move(x, y, steps=steps)
-        self.mouse = (x, y)
 
-    async def point(self, locator, steps=24):
-        await locator.scroll_into_view_if_needed()
-        box = await locator.bounding_box()
-        await self.move(
-            box["x"] + min(box["width"] / 2, 60), box["y"] + box["height"] / 2, steps
-        )
-        await asyncio.sleep(0.15)
+    async def point(self, locator, steps=24, pause=0.15):
+        # The list redraws as data arrives: an element found a moment ago may be replaced; find it again.
+        for attempt in range(5):
+            try:
+                await locator.scroll_into_view_if_needed(timeout=5000)
+                box = await locator.bounding_box()
+                if box:
+                    break
+            except Exception:
+                if attempt == 4:
+                    raise
+            await asyncio.sleep(0.3)
+        await self.move(box["x"] + min(box["width"] / 2, 60), box["y"] + box["height"] / 2, steps)
+        await asyncio.sleep(pause)
 
     async def click(self, locator, steps=24):
         await self.point(locator, steps)
         await locator.click()
 
-    async def type(self, locator, text, delay=38):
+    async def type(self, locator, text, delay=34):
         await self.click(locator)
         await locator.press_sequentially(text, delay=delay)
+
+
+def scenes_for(page, rec):
+    """Every scene's actions, by name. Each runs while its narration plays."""
+    L = page.locator
+    wait = asyncio.sleep
+
+    async def open_email(subject):
+        await rec.click(L("#list .item", has_text=subject))
+        await page.wait_for_selector(".message .body:not(.loading)")
+
+    async def to_settings(section):
+        if await L("#settings").is_hidden():
+            await rec.click(L("#user-btn"))
+            await wait(0.5)
+            await rec.click(L("#open-settings"))
+            await page.wait_for_selector(".set-page")
+        if section != "Mailboxes":
+            await rec.click(L(".set-nav-item", has_text=section))
+        await page.wait_for_selector(f".set-section-head h2:text-is('{section}')")
+
+    async def add_mailbox(good_password_only):
+        await rec.click(page.get_by_role("button", name="Add mailbox"))
+        await wait(0.8)
+        await rec.click(L(".tile", has_text="Gmail"))
+        form = L(".set-panel form")
+        await rec.type(form.locator("input[name=user]"), "support@mailflow.example", 30)
+        await wait(0.4)
+        if not good_password_only:
+            await rec.type(form.locator("input[name=password]"), "wrong password", 30)
+            await rec.click(form.get_by_role("button", name="Connect"))
+            await page.wait_for_selector(".set-panel .error:not([hidden])")
+            await wait(1.5)
+            await rec.point(form.locator(".error"))
+            return
+        await rec.type(form.locator("input[name=password]"), demo_n8n.GOOD_PASSWORD, 30)
+        await rec.click(form.get_by_role("button", name="Connect"))
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('support@ is connected')")
+
+    async def model_list():
+        await rec.click(L(".provider", has_text="OpenRouter"))
+        await page.wait_for_selector(".model")
+        await wait(0.8)
+        await rec.point(L(".model-browser"), pause=0.6)
+        await rec.type(L(".model-browser input"), "flash", 70)
+        await wait(1.2)
+        await rec.click(L(".model").first)
+
+    # --- the tour -----------------------------------------------------------------
+    async def intro():
+        await wait(2.5)
+        await rec.point(L(".wl-hero h1"), pause=1.5)
+        await rec.point(L(".wl-queue-row").first, pause=1.2)
+        await rec.point(L(".wl-queue-row").nth(3), pause=1.5)
+        await page.mouse.wheel(0, 650)
+        await wait(3)
+        await page.mouse.wheel(0, -650)
+
+    async def theme():
+        toggle = L(".wl-header [data-theme-toggle]")
+        await rec.click(toggle)  # system (light here) → light
+        await wait(0.3)
+        await toggle.click()  # → dark
+        await wait(2.6)
+        await toggle.click()  # → as the system again
+        await wait(0.6)
+
+    async def signin():
+        await rec.click(L(".wl-header a.btn.primary"))
+        await page.wait_for_url("**/login")
+        await rec.type(L("input[name=email]"), ADMIN, 28)
+        await rec.type(L("input[name=password]"), PASSWORD, 28)
+        await rec.click(L("button[type=submit]"))
+        await page.wait_for_selector(".item")
+
+    async def queue():
+        await rec.point(L("#list .item").first, pause=1.2)
+        await rec.point(L(".nav-item[title='Needs reply']"), pause=0.7)
+        await rec.point(L(".nav-item[title='Mine']"), pause=0.5)
+        await rec.point(L(".nav-item[title='High priority']"), pause=0.6)
+        await rec.point(L(".nav-item[title='Waiting on customer']"), pause=0.5)
+        await rec.point(L(".nav-item[title='Done']"), pause=0.4)
+        await rec.point(L(".nav-item[title='Everything']"), pause=0.6)
+        await rec.point(L(".nav-item[title='hello@']"), pause=0.5)
+
+    async def urgency():
+        await rec.point(L("#list .item .prio.High").first, pause=2.6)
+        await rec.point(L("#list .item .prio.Medium").first, pause=1.6)
+        await rec.point(L("#list .item .age.late").first, pause=1.0)
+
+    async def open_():
+        await open_email("Report about a participant")
+        await wait(1.0)
+        await rec.point(L(".ai .summary"), pause=1.4)
+        await rec.point(L(".detail-tags"), pause=1.4)
+        await rec.point(L(".ai .next-step"), pause=1.2)
+        await rec.point(L(".message .body"), pause=1.0)
+
+    async def correct():
+        await open_email("Can we use code we wrote before?")
+        select = L(".detail-tags select[aria-label=Priority]")
+        await rec.point(select, pause=0.8)
+        await select.select_option("Low")
+        await page.wait_for_function("() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')")
+        await wait(0.8)
+        await rec.point(L(".ai-label"))
+
+    async def take():
+        await open_email("Can I still register?")
+        await rec.point(L("select[aria-label='Who has it']"), pause=0.6)
+        await page.keyboard.press("a")
+        await page.wait_for_selector("#activity li")
+        await wait(0.8)
+        await rec.point(L("#list .item.selected .holder"), pause=1.0)
+        await rec.point(L(".nav-item[title='Mine']"), pause=0.8)
+        await rec.point(L("#activity li").first)
+
+    async def reply():
+        await rec.type(L("form.reply textarea"), "Hi Ayanda, there are a few places left on the waiting list. I've added you; we'll confirm by Thursday.", 18)
+        await wait(0.4)
+        await page.keyboard.press("Control+Enter")
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
+
+    async def assign():
+        await open_email("Visa invitation letter")
+        who = L("select[aria-label='Who has it']")
+        await rec.point(who, pause=0.8)
+        await who.select_option(label="Thabo Nkosi")
+        await page.wait_for_selector("#list .item.selected .holder")
+        await wait(0.8)
+        await rec.point(L("#list .item.selected .holder"), pause=0.6)
+
+    async def views():
+        await page.keyboard.press("4")
+        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Waiting')")
+        await rec.point(L("#list .item").first, pause=2.2)
+        await page.keyboard.press("5")
+        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Done')")
+        await open_email("I'd like to volunteer")
+        await rec.point(page.get_by_role("button", name="Reopen"), pause=1.6)
+        await page.keyboard.press("6")
+        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent === 'Everything'")
+        await wait(1.2)
+        await page.keyboard.press("1")
+
+    async def keys():
+        await open_email("Looking for a team")
+        await wait(0.6)
+        await page.keyboard.press("j")
+        await wait(1.0)
+        await page.keyboard.press("k")
+        await wait(0.8)
+        await page.keyboard.press("e")
+        await page.wait_for_selector("#toast .toast-action")
+        await wait(1.4)
+        await page.keyboard.press("z")
+
+    async def filter_():
+        search = L("#search")
+        await rec.type(search, "visa", 90)
+        await wait(1.8)
+        await search.fill("")
+        await search.press("Enter")
+        await wait(0.6)
+        await rec.click(L(".nav-item[title='sponsors@']"))
+        await wait(1.8)
+        await rec.click(L(".nav-item[title='sponsors@']"))
+
+    async def health():
+        await to_settings("Mailboxes")
+        await page.wait_for_selector(".health:not(.running)")
+        await wait(0.8)
+        await rec.point(L(".health-words"), pause=1.2)
+        await rec.click(page.get_by_role("button", name="Details"))
+        await wait(1.0)
+        await rec.point(L(".check-group[aria-label='Mailbox press@'] li.check.warn"), pause=1.0)
+
+    async def boxes():
+        await rec.click(page.get_by_role("button", name="Hide details"))
+        rows = L(".set-list .set-row")
+        await rec.point(rows.nth(0).locator(".set-row-main"), pause=1.2)
+        await rec.point(rows.nth(0).locator(".chip"), pause=0.8)
+        await rec.point(rows.nth(0).locator(".set-row-meta"), pause=0.8)
+        await rec.point(rows.nth(1).locator(".chip"), pause=0.4)
+
+    async def add():
+        await add_mailbox(good_password_only=False)
+
+    async def added():
+        form = L(".set-panel form")
+        password = form.locator("input[name=password]")
+        await password.fill("")
+        await rec.type(password, demo_n8n.GOOD_PASSWORD, 30)
+        await rec.click(form.get_by_role("button", name="Connect"))
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('support@ is connected')")
+        await wait(0.6)
+        row = L(".set-row", has=L(".mailbox-name", has_text="support@"))
+        await rec.point(row, pause=1.2)
+        await rec.point(row.locator(".row-actions"), pause=0.5)
+
+    async def replies():
+        await rec.click(L(".set-row", has=L(".mailbox-name", has_text="sponsors@")).get_by_role("button", name="Replies"))
+        form = L(".set-panel form")
+        await rec.type(form.locator("input[name=from_address]"), "sponsors@mailflow.example", 18)
+        await rec.type(form.locator("input[name=user]"), "sponsors@mailflow.example", 18)
+        await rec.type(form.locator("input[name=password]"), demo_n8n.GOOD_PASSWORD, 24)
+        await rec.type(form.locator("input[name=host]"), "smtp.mailflow.example", 22)
+        await rec.click(form.get_by_role("button", name="Test and save"))
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('now go out over SMTP')")
+
+    async def ai():
+        await to_settings("AI model")
+        await rec.point(L(".set-current"), pause=2.0)
+        await rec.point(L(".provider-grid"), pause=0.8)
+        await model_list()
+
+    async def back():
+        await rec.click(L(".provider").first)
+        await wait(0.6)
+        use = L(".set-card form button[type=submit]")
+        await rec.click(use)
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('The next emails')")
+
+    async def alerts():
+        await to_settings("Alerts")
+        await rec.point(L(".set-card"), pause=0.4)
+
+    async def team():
+        await to_settings("Team")
+        form = L(".set-card form")
+        await rec.type(form.locator("input[name=name]"), "Ayanda Mokoena", 30)
+        await rec.type(form.locator("input[name=email]"), "ayanda@mailflow.example", 24)
+        await rec.type(form.locator("input[name=password]"), "a first password 123", 20)
+        await rec.click(form.get_by_role("button", name="Add person"))
+        await L(".set-row", has_text="ayanda@mailflow.example").wait_for()
+
+    async def close():
+        await wait(0.6)
+        await rec.click(page.get_by_role("button", name="Inbox"))
+        await wait(1.2)
+        await page.keyboard.press("1")
+
+    # --- the teaser ---------------------------------------------------------------------
+    async def t_intro():
+        await rec.point(L("#list .item").first, pause=0.8)
+
+    async def t_queue():
+        await open_email("Report about a participant")
+        await rec.point(L(".ai .summary"), pause=0.6)
+
+    async def t_take():
+        await open_email("Can I still register?")
+        await page.keyboard.press("a")
+        await page.wait_for_selector("#activity li")
+        await rec.type(L("form.reply textarea"), "Hi Ayanda, you're on the waiting list.", 16)
+        await page.keyboard.press("Control+Enter")
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
+
+    async def t_add():
+        await to_settings("Mailboxes")
+        await add_mailbox(good_password_only=True)
+
+    async def t_ai():
+        await to_settings("AI model")
+        await model_list()
+
+    async def t_team():
+        await to_settings("Team")
+        form = L(".set-card form")
+        await rec.type(form.locator("input[name=name]"), "Ayanda Mokoena", 22)
+        await rec.type(form.locator("input[name=email]"), "ayanda@mailflow.example", 16)
+        await rec.type(form.locator("input[name=password]"), "a first password 123", 14)
+        await rec.click(form.get_by_role("button", name="Add person"))
+        await L(".set-row", has_text="ayanda@mailflow.example").wait_for()
+
+    async def t_close():
+        await rec.click(page.get_by_role("button", name="Inbox"))
+
+    return {
+        "intro": intro, "theme": theme, "signin": signin, "queue": queue, "urgency": urgency, "open": open_, "correct": correct,
+        "take": take, "reply": reply, "assign": assign, "views": views, "keys": keys, "filter": filter_, "health": health,
+        "boxes": boxes, "add": add, "added": added, "replies": replies, "ai": ai, "back": back, "alerts": alerts, "team": team,
+        "close": close,
+        "t-intro": t_intro, "t-queue": t_queue, "t-take": t_take, "t-add": t_add, "t-ai": t_ai, "t-team": t_team,
+        "t-close": t_close,
+    }
 
 
 async def scene(rec, name, length, actions):
@@ -179,232 +444,37 @@ async def scene(rec, name, length, actions):
         print(f"scene {name}: actions overran the narration by {-left:.1f}s")
 
 
-async def main():
-    lengths = durations()
+async def main(video: str):
+    plan = VIDEOS[video]
     site = serve()
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROME)
-        context = await browser.new_context(
-            base_url=site,
-            viewport=VIEW,
-            device_scale_factor=4 / 3,
-            color_scheme="light",
-        )
+        context = await browser.new_context(base_url=site, viewport=VIEW, device_scale_factor=4 / 3, color_scheme="light")
         await context.add_init_script(CURSOR)
+        await context.add_init_script(NO_TIP)
         page = await context.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-
-        # Signed in once off camera to dismiss the sidebar tip, then out again.
-        await page.goto("/login")
-        await page.fill("input[name=email]", "demo@mailflow.example")
-        await page.fill("input[name=password]", "demo-password-123")
-        await page.click("button[type=submit]")
-        await page.wait_for_selector(".item")
-        if await page.locator("#guide-tip").is_visible():
-            await page.click("#guide-tip-close")
-        await context.clear_cookies()
-        await page.goto("/")
-        await page.wait_for_selector(".wl-hero")
+        if video == "teaser":  # the teaser opens in the queue: sign in off camera
+            await page.goto("/login")
+            await page.fill("input[name=email]", ADMIN)
+            await page.fill("input[name=password]", PASSWORD)
+            await page.click("button[type=submit]")
+            await page.wait_for_selector(".item")
+        else:
+            await page.goto("/")
+            await page.wait_for_selector(".wl-hero")
         await asyncio.sleep(0.5)
 
         cdp = await context.new_cdp_session(page)
-        rec = Recorder(page, cdp)
+        rec = Recorder(page, cdp, HERE / f"frames-{video}")
         await rec.start()
-        await rec.move(*rec.mouse, steps=1)
+        await rec.move(VIEW["width"] / 2, VIEW["height"] / 2, steps=1)
         await asyncio.sleep(0.6)
-        L = page.locator
-
-        async def welcome():
-            await asyncio.sleep(3.0)
-            await rec.move(900, 500, 30)
-            await page.mouse.wheel(0, 700)
-            await asyncio.sleep(3.5)
-            await rec.point(L(".wl-steps h3").first)
-            await asyncio.sleep(2.5)
-            await page.mouse.wheel(0, -900)
-            await asyncio.sleep(1.2)
-            await rec.click(L(".wl-hero a.btn.primary"))
-            await page.wait_for_url("**/login")
-
-        async def queue():
-            await rec.type(L("input[name=email]"), "demo@mailflow.example", 25)
-            await rec.type(L("input[name=password]"), "demo-password-123", 25)
-            await rec.click(L("button[type=submit]"))
-            await page.wait_for_selector(".item")
-            await asyncio.sleep(2.0)
-            await rec.point(L("#list .item").first)
-            await asyncio.sleep(1.2)
-            await rec.point(L("#list .item").nth(3))
-            await asyncio.sleep(1.5)
-            await rec.point(L(".nav-item[title^='Needs reply']"))
-            await asyncio.sleep(0.8)
-            await rec.point(L(".nav-item[title^='P1']"))
-
-        async def open_():
-            await rec.click(L("#list .item", has_text="Report about a participant"))
-            await page.wait_for_selector(".message .body:not(.loading)")
-            await asyncio.sleep(1.5)
-            await rec.point(L(".detail-tags"))
-            await asyncio.sleep(2.5)
-            await rec.point(L(".message .body"))
-
-        async def correct():
-            await rec.click(
-                L("#list .item", has_text="Can we use code we wrote before?")
-            )
-            await page.wait_for_selector(".detail-tags select[aria-label=Priority]")
-            await asyncio.sleep(1.2)
-            sel = L(".detail-tags select[aria-label=Priority]")
-            await rec.point(sel)
-            await asyncio.sleep(0.6)
-            await sel.select_option("P3")
-            await page.wait_for_function(
-                "() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')"
-            )
-            await asyncio.sleep(1.0)
-            await rec.point(L(".ai-label"))
-
-        async def reply():
-            await rec.click(L("#list .item", has_text="Can I still register?"))
-            await page.wait_for_selector("select[aria-label='Who has it']")
-            await asyncio.sleep(0.8)
-            await rec.point(L("select[aria-label='Who has it']"))
-            await asyncio.sleep(0.4)
-            await page.keyboard.press("a")
-            await page.wait_for_selector("#activity li")
-            await asyncio.sleep(1.2)
-            await rec.point(L("#list .item.selected .holder"))
-            await asyncio.sleep(1.0)
-            box = L("form.reply textarea")
-            await rec.type(
-                box,
-                "Hi Ayanda, we have a few places left on the waiting list. I've added you; "
-                "we'll confirm by Thursday.",
-                22,
-            )
-            await asyncio.sleep(0.5)
-            await page.keyboard.press("Control+Enter")
-            await page.wait_for_function(
-                "() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')"
-            )
-
-        async def keys():
-            await rec.click(L("#list .item", has_text="Looking for a team"))
-            await page.wait_for_selector(".message .body:not(.loading)")
-            await asyncio.sleep(1.4)
-            await page.keyboard.press("e")
-            await page.wait_for_selector("#toast .toast-action")
-            await asyncio.sleep(1.8)
-            await page.keyboard.press("z")
-
-        async def status():
-            await rec.click(L("#user-btn"))
-            await asyncio.sleep(0.6)
-            await rec.click(L("#open-integrations"))
-            await page.wait_for_selector(
-                "#integrations-dialog[open] .status-summary:not(.running)"
-            )
-            await asyncio.sleep(2.0)
-            await rec.point(L(".check-group[aria-label='n8n']"))
-            await asyncio.sleep(1.5)
-            await rec.point(
-                L(".check-group[aria-label='Mailbox press@'] li.check.warn")
-            )
-            await asyncio.sleep(1.8)
-            fix = L(
-                ".check-group[aria-label='Mailbox press@'] li.check.warn"
-            ).get_by_role("button", name="Fix")
-            await rec.point(fix)
-
-        async def connect():
-            fix = L(
-                ".check-group[aria-label='Mailbox press@'] li.check.warn"
-            ).get_by_role("button", name="Fix")
-            await rec.click(fix)
-            await page.wait_for_selector("table.mailboxes")
-            await asyncio.sleep(1.0)
-            form = L("#integrations-body form")
-            await rec.type(form.locator("input[name=label]"), "support@", 45)
-            await rec.type(
-                form.locator("input[name=user]"), "support@mailflow.example", 25
-            )
-            await rec.type(form.locator("input[name=password]"), "wrong password", 30)
-            await rec.click(form.locator("button[type=submit]"))
-            await page.wait_for_selector("#integrations-body .error:not([hidden])")
-            await asyncio.sleep(2.2)
-            pw = form.locator("input[name=password]")
-            await pw.fill("")
-            await rec.type(pw, demo_n8n.GOOD_PASSWORD, 30)
-            await rec.click(form.locator("button[type=submit]"))
-            await page.wait_for_function(
-                "() => [...document.querySelectorAll('table.mailboxes .mailbox-name b')].some((b) => b.textContent === 'support@')"
-            )
-
-        async def smtp():
-            form = L("#integrations-body form")
-            await page.wait_for_function(
-                "() => document.querySelector('#integrations-body form h3')?.textContent === 'Replies from support@'"
-            )
-            await rec.point(form.locator("h3"))
-            await asyncio.sleep(0.8)
-            await rec.type(
-                form.locator("input[name=password]"), demo_n8n.GOOD_PASSWORD, 30
-            )
-            await rec.type(
-                form.locator("input[name=from_name]"), "Hackathon support desk", 30
-            )
-            await rec.click(form.locator("button[type=submit]"))
-            await page.wait_for_function(
-                "() => document.querySelector('#toast')?.textContent.includes('now go out over SMTP')"
-            )
-
-        async def ai():
-            await rec.click(page.get_by_role("tab", name="AI that sorts"))
-            await asyncio.sleep(2.5)
-            form = L("#integrations-body form")
-            sel = form.locator("select[name=provider]")
-            await rec.point(sel)
-            await sel.select_option("openai")
-            await asyncio.sleep(1.0)
-            await rec.type(form.locator("input[name=api_key]"), demo_n8n.GOOD_KEY, 45)
-            await rec.click(form.get_by_role("button", name="Check key"))
-            await page.wait_for_function(
-                "() => document.querySelector('#integrations-body .error.ok')?.textContent.startsWith('The key works')"
-            )
-            await asyncio.sleep(1.5)
-
-        async def alerts():
-            await rec.click(page.get_by_role("tab", name="Alerts"))
-            await asyncio.sleep(1.5)
-            await rec.point(L("#integrations-body h3", has_text="Where alerts go"))
-            await asyncio.sleep(3.0)
-            await rec.click(page.get_by_role("tab", name="Status"))
-
-        async def close():
-            await page.wait_for_selector(".status-summary:not(.running)")
-            await asyncio.sleep(1.5)
-            await page.keyboard.press("Escape")
-            await asyncio.sleep(0.6)
-            await page.keyboard.press("1")
-
-        steps = {
-            "welcome": welcome,
-            "queue": queue,
-            "open": open_,
-            "correct": correct,
-            "reply": reply,
-            "keys": keys,
-            "status": status,
-            "connect": connect,
-            "smtp": smtp,
-            "ai": ai,
-            "alerts": alerts,
-            "close": close,
-        }
-        for name, _ in SCENES:
+        steps = scenes_for(page, rec)
+        for name, _chapter, _text in plan:
             try:
-                await scene(rec, name, lengths[name], steps[name])
+                await scene(rec, name, duration(name), steps[name])
             except Exception:
                 await page.screenshot(path=str(HERE / "fail.png"))
                 print(f"scene {name} failed; screenshot in fail.png")
@@ -415,12 +485,8 @@ async def main():
         await asyncio.sleep(0.3)
         await browser.close()
 
-    (HERE / "timeline.json").write_text(
-        json.dumps({"frames": rec.frames, "scenes": rec.scenes, "end": end}, indent=1)
-    )
-    print(
-        f"{len(rec.frames)} frames, {end - rec.frames[0][0]:.1f}s; page errors: {errors or 'none'}"
-    )
+    (HERE / f"timeline-{video}.json").write_text(json.dumps({"frames": rec.frames, "scenes": rec.scenes, "end": end}, indent=1))
+    print(f"{video}: {len(rec.frames)} frames, {end - rec.frames[0][0]:.1f}s; page errors: {errors or 'none'}")
 
 
-asyncio.run(main())
+asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "tour"))

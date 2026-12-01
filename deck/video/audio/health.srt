@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:02,684
+Admins have one more place: Settings.
+
+2
+00:00:02,634 --> 00:00:05,951
+At the top, a health line checks every connection at once.
+
+3
+00:00:05,951 --> 00:00:10,134
+When something needs attention, it says what, with a button that leads to the fix.
+

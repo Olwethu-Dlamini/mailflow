@@ -1,1 +1,1 @@
-en-US-AndrewNeural	When the AI gets a label wrong, anyone can correct it. The email moves to where it belongs straight away, and the change is recorded as a person's decision.
+en-US-AndrewNeural	If a label is wrong, anyone can change it. The email moves to where it belongs at once, and the change is marked as a person's decision.

@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:05,905
+Admins add a mailbox in a minute: pick the provider, then type the address and an app password.
+
+2
+00:00:05,855 --> 00:00:12,177
+MailFlow tests the sign-in before anything changes, starts collecting, and replies go out from the same address.
+

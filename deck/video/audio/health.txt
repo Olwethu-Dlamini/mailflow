@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Admins have one more place: Settings. At the top, a health line checks every connection at once. When something needs attention, it says what, with a button that leads to the fix.
