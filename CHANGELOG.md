@@ -4,11 +4,27 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
-- Integrations opens on a new **Status** tab: one check of n8n, each mailbox (SMTP sign-ins are
-  tried), the AI, the alerts and the cleanup, in green, amber or red, with a Fix button that opens
-  the right form.
-- A mailbox's IMAP sign-in (password, server or account) can be changed from Integrations; it is
+- **A new look**: neutral greys and black, the Inter font (shipped with the app) and a new logo. A
+  theme button on every page switches between System, Light and Dark; this browser remembers it.
+- **Settings** for admins replaces the Integrations and Manage users dialogs: one page with
+  Mailboxes, AI model, Alerts and Team, each at its own address (`#settings/…`). A health line on
+  top checks n8n, each mailbox (SMTP sign-ins are tried), the AI, the alerts and the cleanup, in
+  green, amber or red, with a Fix button that opens the right form.
+- **Add mailbox in one step**: pick Gmail, Microsoft 365 or IMAP, enter the address and password,
+  and replies from that address are set up with the same sign-in (ticked by default). Servers and
+  how far back to collect are under Advanced.
+- A mailbox's IMAP sign-in (password, server or account) can be changed from Settings; it is
   tested before it replaces the old one. Reply settings start from the known sign-in.
+- **AI model picker** with nine providers: Mistral on your own server (Ollama), OpenRouter, OpenAI,
+  Anthropic, Google Gemini, Mistral cloud, Groq, DeepSeek and xAI. Models are picked from a
+  searchable list with context size and prices (from OpenRouter's public catalogue), recommended
+  ones first; Check key lists the models a key may use.
+- **Priorities are High, Medium and Low** instead of P1, P2 and P3: in the views (key `3` is High
+  priority), the labels, the Telegram alert and the AI's instructions. Old rows still show,
+  as High, Medium and Low. `tools/migrate_priority.py` moves a running n8n over (it only shows the
+  changes unless given `--apply`, and backs up Process email first).
+- Sign-out, and other changes sent without a body, failed behind the Cloudflare tunnel (refused
+  with 411 Content-Length required); the page now always sends a body.
 - "Last email" for each mailbox now comes from the emails table; n8n may keep no run history, which
   left it reading "No email yet".
 - The welcome page shows the real product (light or dark, as the device prefers).
@@ -16,9 +32,10 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 - The sign-in page no longer says replies are Gmail-only.
 - `app/deploy/deploy-all.sh` updates everything in one command on the app host (backup, deploy,
   nightly backup, the proxy host) and rolls the last deploy back with `rollback`.
-- A presenter's walkthrough (`docs/WALKTHROUGH.md`, `deck/MailFlow-walkthrough.pdf`) and a 2-minute
-  walkthrough video with voice-over and captions (`deck/MailFlow-walkthrough.mp4`), made from the demo
-  data by `deck/video/make.sh`. Update steps for `ai`: `docs/DEPLOY-STEPS.md`.
+- A presenter's walkthrough in chapters (`docs/WALKTHROUGH.md`, `deck/MailFlow-walkthrough.pdf`), a
+  narrated tour with chapters and captions (`deck/MailFlow-tour.mp4`) and a one-minute teaser
+  (`deck/MailFlow-teaser.mp4`), made from the demo data by `deck/video/make.sh`. Update steps for
+  `ai`: `docs/DEPLOY-STEPS.md`.
 
 ## 1.0.0 - 2026-11-27
 

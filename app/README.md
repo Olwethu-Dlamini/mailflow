@@ -14,7 +14,7 @@ browser ──https──▶ Cloudflare ──tunnel──▶ srv1 Caddy ──�
 | Accounts and sessions | SQLite in the `mailflow_data` volume (`/data/mailflow.db`) |
 | Emails | n8n data table, read and updated through n8n's API (key in `.env`, never sent to the browser) |
 | Replies | Gmail: `POST http://n8n:5678/webhook/mailflow/reply` with header `X-MailFlow-Secret` (n8n credential `MailFlow app secret`). A mailbox with SMTP set up: sent by the app |
-| Integrations | n8n's public API (credentials, workflows); SMTP passwords sealed in SQLite with `MAILFLOW_SECRET_KEY` |
+| Settings | n8n's public API (credentials, workflows); SMTP passwords sealed in SQLite with `MAILFLOW_SECRET_KEY` |
 
 ## The page
 
@@ -25,19 +25,31 @@ says the same in short, with the keys.
 
 ![The MailFlow page](../docs/images/app/queue.png)
 
+*The screenshot is from before the current look (purple, P1 labels); the layout is the same.*
+
 Three panes, after Front, Help Scout and Superhuman: the sidebar (search, views with counts,
 mailboxes, refresh state, the account menu; it collapses to icons with `[`), the queue, and the
-open email (action bar, AI card, the message, the reply box). Light and dark follow the system.
-On a phone the sidebar is a drawer and one pane shows at a time.
+open email (action bar, AI card, the message, the reply box). On a phone the sidebar is a drawer
+and one pane shows at a time.
+
+Each email has a priority: **High** (answer today; late after 4 h), **Medium** (within a day; late
+after 24 h) or **Low** (no rush). The working views list High first, then the oldest first. Emails
+sorted before the rename say P1, P2, P3 in n8n; the page shows them as High, Medium, Low.
+
+**Light or dark.** The theme button next to your name (and in the corner of the sign-in page)
+steps through **System → Light → Dark**. The choice is kept in this browser only; System follows
+the device. The page uses neutral greys and the Inter font, which ships with the app
+(`static/inter.woff2`, SIL Open Font License, `static/inter-OFL.txt`), so no font is fetched from
+anywhere else.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
 | `J` / `K` | next / previous email | `E` | Done |
 | `/` | search the list | `W` | replied, waiting on the customer |
-| `1`–`6` | Needs reply, Mine, P1, Waiting, Done, Everything | `U` | reopen |
-| `Esc` | close the email | `R` | write a reply (`Ctrl`+`Enter` sends) |
+| `1`–`6` | Needs reply, Mine, High priority, Waiting, Done, Everything | `U` | reopen |
+| `Esc` | close the email (in Settings: back to the inbox) | `R` | write a reply (`Ctrl`+`Enter` sends) |
 | `?` | all shortcuts | `Z` | undo the last status change |
-| | | `A` | take the email, or let yours go |
+| `[` | collapse the sidebar | `A` | take the email, or let yours go |
 
 Marking an email Done or Waiting opens the next one in the list, with Undo in the toast.
 
@@ -51,44 +63,64 @@ not in n8n, and are pruned 120 days on.
 a change is written to the n8n table, `sorted_by` becomes `person`, and the email moves to where it
 now belongs at once.
 
-## Integrations (admins)
+## Settings (admins)
 
-**Integrations** in the account menu, four tabs. Each checks what it can before it changes
-anything in n8n, and removes what it made if n8n refuses a later step.
+**Settings** in the account menu (admins only; staff never see it, and the server refuses them).
+One page with four sections in a side menu, each with its own address (`#settings/mailboxes`,
+`#settings/ai`, `#settings/alerts`, `#settings/team`), so a reload or Back keeps the place. `Esc`
+goes back to the inbox. Every change is checked first (a sign-in, a key, a test message) before
+anything changes in n8n, and what was made is removed again if n8n refuses a later step. Before a
+workflow is changed, the app saves a copy of it (`n8n_backups`, the last 50).
 
-![The Integrations dialog, Status tab](../docs/images/app/integrations-status.png)
-
-- **Status** (opens first). One check of everything, green, amber or red: the emails table and
-  the n8n API key; for each mailbox, whether it collects (paused, or no email for 3 days) and how
-  it replies (the saved SMTP sign-in is tried there and then; for Gmail, whether n8n's Reply
-  workflow is on); the AI (how many of the last 50 emails it could not sort); the Telegram alerts;
-  the Errors and Cleanup workflows; the secret key. **Fix** on a red or amber row opens the form
-  that puts it right. Run it after any change, or when something seems off.
+- **Health line** (on top of Mailboxes, AI model and Alerts). One check of everything
+  (`GET /api/integrations/status`), green, amber or red, opening to the detail: the emails table
+  and the n8n API key; for each mailbox, whether it collects (paused, or no email for 3 days) and
+  how it replies (the saved SMTP sign-in is tried there and then; for Gmail, whether n8n's Reply
+  workflow is on); the AI (a warning when more than 20 % of the last 50 emails could not be
+  sorted); the Telegram alerts; the Errors and Cleanup workflows; the secret key. **Fix** on a red
+  or amber row opens the form that puts it right.
 - **Mailboxes.** What collects into MailFlow (any n8n workflow that reads IMAP and runs Process
-  email), whether it is on, and when its newest email arrived (from the emails table). Pause and
-  resume any of them; remove those the app made. **Connect a mailbox**: Gmail, Outlook/Microsoft
-  365 or another provider (the server is filled in), the sign-in and a password (for Gmail an app
-  password). The app signs in to check, then creates the n8n IMAP credential and a collector built
-  like the hand-made ones, from today or up to 30 days back, and switches it on. **Sign-in…**
-  changes a mailbox's password, server or account: tested first, then swapped into its collector
-  (saved in `n8n_backups` before); the old n8n credential is deleted only if the app made it. The
-  server, port and sign-in are remembered (never the password), so the form opens filled in.
+  email), whether it is on, the sign-in, when its newest email arrived (from the emails table) and
+  how it replies. **Add mailbox** in one step: pick **Gmail**, **Microsoft 365** or **IMAP**, then
+  enter the address and the password (for Gmail an app password; the form links to where it is
+  made). The name in MailFlow is filled in from the address. The app signs in over IMAP to check,
+  creates the n8n IMAP credential and a collector built like the hand-made ones, and switches it
+  on. **Send replies from this address too** is ticked by default: the same sign-in is then saved
+  for SMTP replies from that address. The IMAP and SMTP servers (filled in for Gmail and
+  Microsoft 365), the name on replies and how far back to collect (today, 7 or 30 days) are under
+  **Advanced**. On each mailbox: **Pause** / **Resume**; **Sign-in** changes its password, server
+  or account (tested first, then swapped into its collector; the old n8n credential is deleted only
+  if the app made it; server, port and sign-in are remembered, never the password); **Replies**
+  sets or turns off SMTP; **Remove** for mailboxes the app made.
 - **Replies over SMTP**, for any mailbox: server, port, SSL or STARTTLS, sign-in, password, and the
   address and name replies come from. The app signs in to check, then keeps the password sealed
-  with `MAILFLOW_SECRET_KEY` (the deploy script makes one). Replies then leave from the app in the
-  same conversation (`In-Reply-To`, `References`); the email moves to Waiting. Most providers keep a
-  copy in Sent themselves (Gmail, Microsoft 365); others may not.
-- **AI that sorts.** The model behind *Sort with AI* in Process email: Mistral on the server
-  (Ollama), Groq, OpenAI, Mistral cloud or Anthropic. A new key is checked with the provider first
-  (and lists its models); a key already in n8n can be picked. Process email is saved in the app
-  (`n8n_backups`) before every change; switch back here at any time. With a cloud provider, each
-  email's sender, subject and first 4,000 characters go to that provider.
-- **Alerts.** The Telegram chat and bot for P1 emails and errors (Process email and Errors). A new
-  bot token sends a test message first.
+  with `MAILFLOW_SECRET_KEY` (the deploy script makes one; without it the box is unticked and the
+  form says so). Replies then leave from the app in the same conversation (`In-Reply-To`,
+  `References`); the email moves to Waiting. Most providers keep a copy in Sent themselves (Gmail,
+  Microsoft 365); others may not.
+- **AI model.** The model behind *Sort with AI* in Process email, from nine providers: Mistral on
+  your own server (Ollama), OpenRouter, OpenAI, Anthropic, Google Gemini, Mistral (cloud), Groq,
+  DeepSeek and xAI. Pick one, then a key: one already saved in n8n, or a new one with a link to
+  where the provider makes keys. **Check key** asks the provider (`POST /api/integrations/ai/check`)
+  and lists the models that key may use. Pick the model from a searchable list showing each one's
+  context size and price in and out per million tokens, recommended ones first, or type any model
+  id. The names, context sizes and prices come from OpenRouter's public model catalogue
+  (`GET /api/integrations/ai/catalog?provider=…`; the app reads `openrouter.ai/api/v1/models`, no
+  key needed, and keeps it 6 hours); without it, or for Groq, which it does not list, the
+  recommended models show. Ollama needs an Ollama credential in n8n first. **Use** swaps the model
+  node in Process email; switch back here at any time. With a cloud provider, each email's sender,
+  subject and first 4,000 characters go to that provider, and the page says so.
+- **Alerts.** The Telegram chat and bot for High-priority emails and errors (the Telegram nodes in
+  Process email and Errors). A new bot token sends a test message first.
+- **Team.** Who can sign in: name, email, role (**Staff** work the queue; **Admin** also Settings
+  and the team), and how they sign in (password, Google). **Add person** with a first password
+  (12+ characters; with Google sign-in on it may be left empty), **Reset password** (also removes a
+  Google link), **Disable** / **Enable**. Admins cannot disable themselves.
 
 IMAP passwords, AI keys and bot tokens go straight into n8n credentials, which n8n keeps
-encrypted; the app never stores them and n8n never hands them back. The app's n8n API key needs
-the workflow and credential scopes (or no scopes) for this page.
+encrypted; the app never stores them and n8n never hands them back, so no saved password or key is
+ever sent to the browser. The app's n8n API key needs the workflow and credential scopes (or no
+scopes) for this page.
 
 ## Speed
 
@@ -117,7 +149,7 @@ round trip emulated in Chrome (23 Nov 2026):
 | J to the next email | 880 ms | 20–40 ms |
 | E: Done, next email open | 2485 ms | 40–80 ms |
 | Z: Undo | 3314 ms | 15–40 ms |
-| Switch to P1 | 495 ms | 30–50 ms |
+| Switch to the P1 view (now High priority) | 495 ms | 30–50 ms |
 | Draw a 3,000-email list | 2.7 s | 74 ms |
 
 Lighthouse (desktop, same 450 ms round trip): sign-in page and queue both 96 performance,
@@ -127,7 +159,7 @@ reports, before and after: [docs/lighthouse](../docs/lighthouse/README.md).
 
 ## Security
 
-- One account per person; an admin adds people under **Users**. Passwords are scrypt-hashed and
+- One account per person; an admin adds people under **Settings → Team**. Passwords are scrypt-hashed and
   need at least 12 characters.
 - **Continue with Google** (optional, below) opens a session only for an account an admin already
   added: never a new account. The first Google sign-in links the account by its verified email,
@@ -165,7 +197,7 @@ Off until both settings are in `.env`. To turn it on:
 4. Put `GOOGLE_CLIENT_ID=…` and `GOOGLE_CLIENT_SECRET=…` in `/opt/mailflow/app/.env` and run the
    deploy script again. The sign-in page then shows the button.
 
-People still need an account: an admin adds them under **Users** with the email address of their
+People still need an account: an admin adds them under **Settings → Team** with the email address of their
 Google account. With Google on, the first password may be left empty: that person can only sign
 in with Google (an admin can set a password later).
 
