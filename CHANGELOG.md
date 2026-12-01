@@ -14,6 +14,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 - The welcome page shows the real product (light or dark, as the device prefers).
 - On a phone, the open email's Waiting and Done buttons show as icons so the bar fits.
 - The sign-in page no longer says replies are Gmail-only.
+- `app/deploy/deploy-all.sh` updates everything in one command on the app host (backup, deploy,
+  nightly backup, the proxy host) and rolls the last deploy back with `rollback`.
 
 ## 1.0.0 - 2026-11-27
 

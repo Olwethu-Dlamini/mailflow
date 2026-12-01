@@ -226,6 +226,26 @@ Update later: the same command, or `sudo bash ~/mailflow-deploy.sh`. srv1 change
 [`deploy/srv1-publish.sh`](deploy/srv1-publish.sh) changes: run it again there (it replaces an
 older MailFlow site block with the tunnel-only one; since 2026-11-27).
 
+### Update everything in one go
+
+[`deploy/deploy-all.sh`](deploy/deploy-all.sh) wraps the steps of an update, on `ai`:
+
+```bash
+wget -qO /tmp/deploy-all.sh https://raw.githubusercontent.com/Olwethu-Dlamini/mailflow/main/app/deploy/deploy-all.sh && sudo bash /tmp/deploy-all.sh
+```
+
+1. pulls the new version and notes the one running now;
+2. backs up the app's data with `deploy/backup.sh` (skipped on a first deploy);
+3. deploys with `deploy/ai-deploy.sh` (build, start, healthy, n8n key and site checks);
+4. offers the nightly backup (`/etc/cron.d/mailflow-backup`) if it is not there yet;
+5. offers to update srv1 over SSH with `deploy/srv1-publish.sh` (restarts its tunnel; if the SSH
+   step fails it prints the command to run on srv1 itself);
+6. prints how to roll back.
+
+If the new version misbehaves, `sudo bash /opt/mailflow/app/deploy/deploy-all.sh rollback` puts back
+the version and the data from just before the last deploy (anything done in MailFlow since then is
+lost; the emails live in n8n and are not touched). `MAILFLOW_PROXY=none` skips the srv1 question.
+
 Accounts from the server: `sudo docker compose exec mailflow mailflow user list|reset|disable|enable --email …`.
 
 ## Publish through srv1
