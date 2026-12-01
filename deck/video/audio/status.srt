@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:02,515
+Admins run the setup from Integrations.
+
+2
+00:00:02,465 --> 00:00:09,701
+The Status tab checks every connection at once: n8n, each mailbox, the AI, the alerts and the clean-up job.
+
+3
+00:00:09,701 --> 00:00:11,937
+Anything that needs a look has a Fix button.
+

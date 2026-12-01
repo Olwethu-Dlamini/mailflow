@@ -16,6 +16,9 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 - The sign-in page no longer says replies are Gmail-only.
 - `app/deploy/deploy-all.sh` updates everything in one command on the app host (backup, deploy,
   nightly backup, the proxy host) and rolls the last deploy back with `rollback`.
+- A presenter's walkthrough (`docs/WALKTHROUGH.md`, `deck/MailFlow-walkthrough.pdf`) and a 2-minute
+  walkthrough video with voice-over and captions (`deck/MailFlow-walkthrough.mp4`), made from the demo
+  data by `deck/video/make.sh`. Update steps for `ai`: `docs/DEPLOY-STEPS.md`.
 
 ## 1.0.0 - 2026-11-27
 

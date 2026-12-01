@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:05,809
+So that two people never answer the same sender, a team member takes the email, and their name shows in the queue.
+
+2
+00:00:05,759 --> 00:00:11,215
+The reply goes out from the same mailbox, in the same conversation, and the email moves to Waiting.
+

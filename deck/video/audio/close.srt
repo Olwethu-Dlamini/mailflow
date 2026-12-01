@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:05,268
+MailFlow is security-audited, backed up every night, and updated with a single command.
+
+2
+00:00:05,218 --> 00:00:07,910
+One queue, every mailbox, nothing missed.
+

@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:03,200
+After signing in, the queue opens on Needs reply.
+
+2
+00:00:03,150 --> 00:00:07,778
+Urgent P1 emails come first, then the oldest, so nothing important waits.
+
+3
+00:00:07,778 --> 00:00:10,518
+The counts on the left show the workload at a glance.
+

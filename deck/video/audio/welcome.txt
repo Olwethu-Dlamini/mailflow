@@ -1,0 +1,1 @@
+en-US-AndrewNeural	This is MailFlow. Our events team gets email in several mailboxes: hello, sponsors and press. MailFlow collects all of them into one calm queue, has AI sort every email, and gives the whole team one place to work and reply.

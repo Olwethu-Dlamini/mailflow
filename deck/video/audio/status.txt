@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Admins run the setup from Integrations. The Status tab checks every connection at once: n8n, each mailbox, the AI, the alerts and the clean-up job. Anything that needs a look has a Fix button.

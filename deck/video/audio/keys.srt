@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:02,119
+Everything has a keyboard shortcut.
+
+2
+00:00:02,069 --> 00:00:04,617
+E marks an email done and opens the next one.
+
+3
+00:00:04,617 --> 00:00:05,735
+Z undoes it.
+

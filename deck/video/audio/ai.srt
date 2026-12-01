@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:05,184
+The AI that sorts the mail runs on our own server by default, so email stays in-house.
+
+2
+00:00:05,134 --> 00:00:09,461
+It can be switched to a cloud provider here, and keys are checked before they are used.
+

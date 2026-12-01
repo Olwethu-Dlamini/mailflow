@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:07,491
+Opening an email shows what the AI found: a one-line summary, the topic, the priority, and a suggested next step.
+
+2
+00:00:07,441 --> 00:00:11,648
+This harassment report was flagged as a P1 code-of-conduct issue.
+

@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Connecting a new mailbox takes a minute. MailFlow tests the sign-in first, so a wrong password is caught here, not discovered days later. Then it builds the collector in n8n and switches it on.

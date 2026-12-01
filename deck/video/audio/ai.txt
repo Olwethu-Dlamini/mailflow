@@ -1,0 +1,1 @@
+en-US-AndrewNeural	The AI that sorts the mail runs on our own server by default, so email stays in-house. It can be switched to a cloud provider here, and keys are checked before they are used.
