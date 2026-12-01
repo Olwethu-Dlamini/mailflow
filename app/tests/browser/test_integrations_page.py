@@ -1,98 +1,99 @@
-"""The Integrations dialog as an admin uses it, against the demo's stand-ins (deck/demo_n8n.py):
-the status check, connecting a mailbox and changing its sign-in, replying over SMTP, switching the AI."""
+"""Settings as an admin uses it, against the demo's stand-ins (deck/demo_n8n.py): the health line,
+adding a mailbox (collecting and replies in one go) and changing its sign-in, replying over SMTP,
+picking an AI model from the list, and the team."""
 
 import demo_n8n
 from conftest import sign_in
 from demo_n8n import GOOD_KEY, GOOD_PASSWORD, FakeSmtp
 
 
-def open_integrations(page, tab="Mailboxes"):
+def open_settings(page, section="Mailboxes"):
     page.click("#user-btn")
-    page.click("#open-integrations")
-    # It opens on Status, which checks everything at once.
-    page.wait_for_selector("#integrations-dialog[open] .status-summary:not(.running)")
-    if tab:
-        page.get_by_role("tab", name=tab).click()
-        page.wait_for_selector("#integrations-dialog[open] table.mailboxes")
+    page.click("#open-settings")
+    page.wait_for_selector(".set-page")
+    if section != "Mailboxes":
+        page.locator(".set-nav-item", has_text=section).click()
+    page.wait_for_selector(f".set-section-head h2:text-is('{section}')")
 
 
 def labels(page):
-    return page.locator("table.mailboxes tbody .mailbox-name b").all_text_contents()
+    return page.locator(".set-list .mailbox-name").all_text_contents()
 
 
-def test_staff_have_no_integrations(page):
+def mailbox(page, label):
+    return page.locator(".set-row", has=page.locator(".mailbox-name", has_text=label))
+
+
+def test_staff_have_no_settings(page):
     sign_in(page, "thabo@mailflow.example")
     page.click("#user-btn")
-    assert page.locator("#open-integrations").is_hidden()
+    assert page.locator("#open-settings").is_hidden()
     assert page.locator("#open-password").is_visible()
+    page.goto("/#settings/team")  # the address alone does not open it either
+    page.wait_for_selector(".item")
+    assert page.locator("#settings").is_hidden()
 
 
-def test_the_status_tab_checks_everything_and_leads_to_the_fix(page):
+def test_the_health_line_leads_to_the_fix_and_a_sign_in_change(page):
     sign_in(page)
-    open_integrations(page, tab=None)
-    assert page.locator(".status-summary").text_content().startswith("Working; 1 thing needs a look")  # press@ is paused
+    open_settings(page)
+    page.wait_for_selector(".health:not(.running)")
+    assert page.locator(".health-words b").text_content().startswith("1 thing needs a look: Mailbox press@")  # press@ is paused
+    page.get_by_role("button", name="Details").click()
     assert page.locator(".check-group[aria-label='n8n'] li.check.ok").count() == 2
-    paused = page.locator(".check-group[aria-label='Mailbox press@'] li.check.warn")
-    assert "Paused" in paused.text_content()
-    paused.get_by_role("button", name="Fix").click()
-    page.wait_for_selector("table.mailboxes")
+    assert "Paused" in page.locator(".check-group[aria-label='Mailbox press@'] li.check.warn").text_content()
 
     # A new password for hello@: refused first, then tested and swapped in.
-    page.locator("tr", has=page.locator("b", has_text="hello@")).get_by_role("button", name="Sign-in…").click()
-    form = page.locator("#integrations-body form")
-    assert form.locator("h3").text_content() == "Sign-in for hello@"
+    mailbox(page, "hello@").get_by_role("button", name="Sign-in").click()
+    form = page.locator(".set-panel form")
+    assert page.locator(".set-panel h3").text_content() == "Sign-in for hello@"
     form.locator("input[name=user]").fill("hello@mailflow.example")
     form.locator("input[name=password]").fill("old password")
     form.locator("button[type=submit]").click()
-    page.wait_for_selector("#integrations-body .error:not([hidden])")
+    page.wait_for_selector(".set-panel .error:not([hidden])")
     assert "refused the sign-in" in form.locator(".error").text_content()
     form.locator("input[name=password]").fill(GOOD_PASSWORD)
     form.locator("button[type=submit]").click()
     page.wait_for_function("() => document.querySelector('#toast')?.textContent === 'hello@ signs in with the new settings.'")
-
-    # Reopened, the form shows what was saved (never the password); Status checks again.
-    page.locator("tr", has=page.locator("b", has_text="hello@")).get_by_role("button", name="Sign-in…").click()
+    # Reopened, the form shows what was saved (never the password); replies start from that sign-in.
+    mailbox(page, "hello@").get_by_role("button", name="Sign-in").click()
     assert form.locator("input[name=host]").input_value() == "imap.gmail.com"
     assert form.locator("input[name=user]").input_value() == "hello@mailflow.example"
     assert form.locator("input[name=password]").input_value() == ""
-    # Its reply settings start from that sign-in: Gmail's SMTP server and the same address.
-    page.locator("tr", has=page.locator("b", has_text="hello@")).get_by_role("button", name="Replies…").click()
-    assert form.locator("h3").text_content() == "Replies from hello@"
+    mailbox(page, "hello@").get_by_role("button", name="Replies").click()
+    assert page.locator(".set-panel h3").text_content() == "Replies from hello@"
     assert form.locator("input[name=host]").input_value() == "smtp.gmail.com"
     assert form.locator("input[name=user]").input_value() == "hello@mailflow.example"
-    page.get_by_role("tab", name="Status").click()
-    page.wait_for_selector(".status-summary:not(.running)")
-    assert page.locator(".check-group[aria-label='Mailbox hello@']").count() == 1
 
 
-def test_connect_a_mailbox_then_reply_from_it_over_smtp(page):
+def test_add_a_mailbox_with_replies_in_one_go_then_reply_from_another_over_smtp(page):
     FakeSmtp.sent.clear()
     sign_in(page)
-    open_integrations(page)
+    open_settings(page)
     assert labels(page) == ["hello@", "press@", "sponsors@"]
 
-    form = page.locator("#integrations-body form")
-    form.locator("input[name=label]").fill("support@")
+    page.get_by_role("button", name="Add mailbox").click()
+    page.locator(".tile", has_text="Gmail").click()
+    form = page.locator(".set-panel form")
     form.locator("input[name=user]").fill("support@mailflow.example")
+    assert form.locator("input[name=label]").input_value() == "support@"  # made from the address
+    assert form.locator("input[name=replies]").is_checked()
     form.locator("input[name=password]").fill("wrong password")
     form.locator("button[type=submit]").click()
-    page.wait_for_selector("#integrations-body .error:not([hidden])")
+    page.wait_for_selector(".set-panel .error:not([hidden])")
     assert "refused the sign-in" in form.locator(".error").text_content()
     assert labels(page) == ["hello@", "press@", "sponsors@"]
 
     form.locator("input[name=password]").fill(GOOD_PASSWORD)
     form.locator("button[type=submit]").click()
-    page.wait_for_function("() => [...document.querySelectorAll('table.mailboxes .mailbox-name b')].some((b) => b.textContent === 'support@')")
-    assert page.locator("#toast").text_content().startswith("support@ is connected")
-    # Straight on to its replies, with the sign-in filled in from the mailbox (Gmail is preselected).
-    smtp = page.locator("#integrations-body form")
-    assert smtp.locator("h3").text_content() == "Replies from support@"
-    assert smtp.locator("input[name=host]").input_value() == "smtp.gmail.com"
-    assert smtp.locator("input[name=from_address]").input_value() == "support@mailflow.example"
+    page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('support@ is connected')")
+    assert labels(page) == ["hello@", "press@", "sponsors@", "support@"]
+    assert "Replies from support@mailflow.example" in mailbox(page, "support@").text_content()
+    assert page.locator(".set-panel").count() == 0
 
     # Replies for an existing mailbox: sponsors@, then answer one of its emails from the page.
-    page.locator("tr", has=page.locator("b", has_text="sponsors@")).get_by_role("button", name="Replies…").click()
-    smtp = page.locator("#integrations-body form")
+    mailbox(page, "sponsors@").get_by_role("button", name="Replies").click()
+    smtp = page.locator(".set-panel form")
     smtp.locator("input[name=host]").fill("smtp.mailflow.example")
     smtp.locator("input[name=user]").fill("sponsors@mailflow.example")
     smtp.locator("input[name=password]").fill(GOOD_PASSWORD)
@@ -100,9 +101,9 @@ def test_connect_a_mailbox_then_reply_from_it_over_smtp(page):
     smtp.locator("input[name=from_name]").fill("Hackathon sponsors desk")
     smtp.locator("button[type=submit]").click()
     page.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('now go out over SMTP')")
-    row = page.locator("tr", has=page.locator("b", has_text="sponsors@"))
-    assert "SMTP · sponsors@mailflow.example" in row.text_content()
+    assert "Replies from sponsors@mailflow.example" in mailbox(page, "sponsors@").text_content()
     page.keyboard.press("Escape")
+    page.wait_for_selector("#settings", state="hidden")
 
     page.goto("/?view=all&id=3")  # Gold sponsorship: contract and invoice, to sponsors@
     page.wait_for_selector("form.reply textarea")
@@ -115,22 +116,42 @@ def test_connect_a_mailbox_then_reply_from_it_over_smtp(page):
     assert sent["Subject"] == "Re: Gold sponsorship: contract and invoice"
 
 
-def test_switch_the_ai_to_a_cloud_provider_with_a_checked_key(page):
+def test_pick_a_cloud_model_from_the_list_with_a_checked_key(page):
     sign_in(page)
-    open_integrations(page)
-    page.get_by_role("tab", name="AI that sorts").click()
-    assert "Mistral on your own server" in page.locator(".tab-panel").text_content()
-    form = page.locator("#integrations-body form")
-    form.locator("select[name=provider]").select_option("openai")
+    open_settings(page, "AI model")
+    assert "Mistral on your own server" in page.locator(".set-current").text_content()
+    page.locator(".provider", has_text="OpenAI").click()
+    form = page.locator(".set-card form")
     assert "go to OpenAI" in form.locator(".note").text_content()
+    page.wait_for_selector(".model")  # the public catalogue, before any key
     form.locator("input[name=api_key]").fill("not-a-key")
     form.get_by_role("button", name="Check key").click()
-    page.wait_for_function("() => document.querySelector('#integrations-body .error:not([hidden])')?.textContent.includes('refused')")
+    page.wait_for_function("() => document.querySelector('.set-card .error:not([hidden])')?.textContent.includes('refused')")
     form.locator("input[name=api_key]").fill(GOOD_KEY)
     form.get_by_role("button", name="Check key").click()
-    page.wait_for_function("() => document.querySelector('#integrations-body .error.ok')?.textContent.startsWith('The key works')")
-    assert page.locator("#ai-models option").count() == 2
-    form.locator("input[name=model]").fill("model-small")
-    form.get_by_role("button", name="Use this model").click()
-    page.wait_for_function("() => document.querySelector('.tab-panel b')?.textContent.startsWith('OpenAI · model-small')")
-    assert demo_n8n.GOOD_KEY not in page.content()
+    page.wait_for_function("() => document.querySelector('.set-card .error.ok')?.textContent.startsWith('The key works')")
+    assert form.locator("input[name=api_key]").input_value() == GOOD_KEY  # the list arriving left the key alone
+    page.locator(".model-browser input").fill("terra")
+    assert page.locator(".model").count() == 1
+    page.locator(".model").first.click()
+    assert form.locator("input[name=model]").input_value() == "gpt-6.1-terra"
+    form.get_by_role("button", name="Use gpt-6.1-terra").click()
+    page.wait_for_function("() => document.querySelector('.set-current b')?.textContent.startsWith('OpenAI · gpt-6.1-terra')")
+    assert GOOD_KEY not in page.content()
+    assert demo_n8n.GOOD_KEY not in page.locator(".set-card").inner_html()
+
+
+def test_add_a_person_and_disable_them(page):
+    sign_in(page)
+    open_settings(page, "Team")
+    form = page.locator(".set-card form")
+    form.locator("input[name=name]").fill("Ayanda Mokoena")
+    form.locator("input[name=email]").fill("ayanda@mailflow.example")
+    form.locator("input[name=password]").fill("a first password 123")
+    form.locator("button[type=submit]").click()
+    row = page.locator(".set-row", has_text="ayanda@mailflow.example")
+    row.wait_for()
+    assert "Staff" in row.text_content()
+    row.get_by_role("button", name="Disable").click()
+    page.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('can no longer sign in')")
+    assert "Disabled" in page.locator(".set-row", has_text="ayanda@mailflow.example").text_content()

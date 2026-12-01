@@ -5,15 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>MailFlow · Every mailbox, one calm queue</title>
-<meta name="description" content="MailFlow collects every team mailbox into one queue, sorts each email with AI, and lets the team take, answer and close emails without answering twice.">
+<meta name="description" content="MailFlow collects every team mailbox into one queue, sorts each email by topic and urgency, and lets the team take, answer and close emails without answering twice.">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
 </head>
 <body class="welcome-page">
 <header class="wl-header">
   <div class="wl-wrap wl-bar">
-    <a class="brand" href="/"><span class="mark" aria-hidden="true">M</span>MailFlow</a>
-    <a class="btn" href="/login">Sign in</a>
+    <a class="brand" href="/" aria-label="MailFlow home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow
+    </a>
+    <nav class="wl-links" aria-label="On this page">
+      <a href="#wl-how">How it works</a>
+      <a href="#wl-features">Features</a>
+      <a href="#wl-admins">For admins</a>
+    </nav>
+    <div class="wl-actions">
+      <button type="button" class="icon-btn" data-theme-toggle></button>
+      <a class="btn primary" href="/login">Sign in</a>
+    </div>
   </div>
 </header>
 
@@ -21,15 +32,19 @@
   <section class="wl-hero" aria-labelledby="wl-title">
     <div class="wl-wrap wl-hero-grid">
       <div class="wl-hero-text">
+        <p class="wl-eyebrow">Shared inbox for small teams</p>
         <h1 id="wl-title">Every mailbox.<br>One calm queue.</h1>
-        <p class="wl-lead">MailFlow gathers the team's mailboxes into one list, has an AI sort every email, and lets each person take, answer and close their share without two people answering the same email.</p>
-        <p class="wl-cta"><a class="btn primary wl-big" href="/login">Sign in</a><span class="wl-note">An admin adds accounts.</span></p>
+        <p class="wl-lead">The team's mailboxes in one list. Each email arrives sorted by topic and urgency; someone takes it, answers it from the right address, and closes it. Nobody answers twice, nothing waits unseen.</p>
+        <p class="wl-cta"><a class="btn primary wl-big" href="/login">Sign in</a><a class="btn wl-big" href="#wl-how">See how it works</a></p>
+        <p class="wl-note">An admin adds accounts.</p>
       </div>
-      <div class="pitch-preview wl-preview" role="img" aria-label="A picture of the queue: four emails, each with its sender, a one-line subject and a priority">
-        <div class="pv-row"><span class="avatar c2" aria-hidden="true">NM</span><span class="pv-main"><b>Nomsa Mokoena</b><span>Our video upload keeps failing</span></span><span class="prio P1">P1</span></div>
-        <div class="pv-row"><span class="avatar c1" aria-hidden="true">PR</span><span class="pv-main"><b>Pieter Riley</b><span>Sponsorship: contract and invoice</span></span><span class="prio P1">P1</span></div>
-        <div class="pv-row"><span class="avatar c4" aria-hidden="true">KD</span><span class="pv-main"><b>Kofi Dlamini</b><span>Can I still register?</span></span><span class="prio P2">P2</span></div>
-        <div class="pv-row"><span class="avatar c3" aria-hidden="true">SA</span><span class="pv-main"><b>Sara Adams</b><span>Looking for a team</span></span><span class="prio P3">P3</span></div>
+      <div class="wl-queue" role="img" aria-label="A picture of the queue: five emails, each with its urgency, sender, subject, topic and age">
+        <div class="wl-queue-head"><b>Needs reply <span>8</span></b><span>Most urgent first</span></div>
+        <div class="wl-queue-row"><span class="prio High">High</span><span class="wl-who"><b>Anonymous participant</b><span>Report about a participant</span></span><span class="wl-topic">Code of conduct</span><span class="wl-age">1 h</span></div>
+        <div class="wl-queue-row"><span class="prio High">High</span><span class="wl-who"><b>Team Byte Me</b><span>Devpost won't accept our video</span></span><span class="wl-topic">Submission</span><span class="wl-age">25 min</span></div>
+        <div class="wl-queue-row"><span class="prio High">High</span><span class="wl-who"><b>Lindiwe Khoza</b><span>Gold sponsorship: contract and invoice</span></span><span class="wl-topic">Sponsorship</span><span class="wl-age">6 h</span></div>
+        <div class="wl-queue-row"><span class="prio Medium">Medium</span><span class="wl-who"><b>Ayanda Zulu</b><span>Can I still register?</span></span><span class="wl-topic">Registration</span><span class="wl-age">1 d</span></div>
+        <div class="wl-queue-row"><span class="prio Low">Low</span><span class="wl-who"><b>Kabelo M</b><span>Looking for a team</span></span><span class="wl-topic">Team</span><span class="wl-age">2 d</span></div>
       </div>
     </div>
   </section>
@@ -37,13 +52,10 @@
   <section class="wl-showcase" aria-label="What the queue looks like">
     <div class="wl-wrap">
       <figure class="wl-window">
-        <div class="wl-window-bar" aria-hidden="true"><span></span><span></span><span></span></div>
-        <picture>
-          <source srcset="/static/product-dark.jpg" media="(prefers-color-scheme: dark)">
-          <img src="/static/product-light.jpg" width="1280" height="760" decoding="async"
-               alt="The MailFlow queue: emails sorted by priority on the left, an urgent email open on the right with the AI's summary, the next step and a reply box">
-        </picture>
-        <figcaption>The queue with made-up emails: the AI's summary and next step on top, the reply box below, late emails marked in red.</figcaption>
+        <img class="only-light" src="/static/product-light.jpg" width="1280" height="760" decoding="async"
+             alt="The MailFlow queue: emails sorted by urgency on the left, an urgent email open on the right with its summary, the next step and a reply box">
+        <img class="only-dark" src="/static/product-dark.jpg" width="1280" height="760" decoding="async" loading="lazy" alt="">
+        <figcaption>The queue with made-up emails: the summary and next step on top, the reply box below, late emails marked in red.</figcaption>
       </figure>
     </div>
   </section>
@@ -53,22 +65,22 @@
       <h2 id="wl-how">How it works</h2>
       <ol class="wl-steps">
         <li>
-          <span class="wl-num" aria-hidden="true">1</span>
+          <span class="wl-num" aria-hidden="true">01</span>
           <h3>Collect</h3>
-          <p>About every minute, MailFlow checks each connected mailbox (Gmail, your own domain, any IMAP host) and saves each new email.</p>
+          <p>About every minute, MailFlow checks each connected mailbox (Gmail, Microsoft 365, your own domain, any IMAP host) and saves each new email.</p>
         </li>
         <li>
-          <span class="wl-num" aria-hidden="true">2</span>
+          <span class="wl-num" aria-hidden="true">02</span>
           <h3>Sort</h3>
-          <p>An AI reads each email and sets the topic, who sent it, priority P1 to P3, whether it needs a reply, a one-line summary and the next step. Newsletters and no-reply mail are sorted by simple rules.</p>
+          <p>Each email gets a topic, who sent it, an urgency (High, Medium or Low), whether it needs a reply, a one-line summary and the next step. Newsletters and no-reply mail are sorted by simple rules.</p>
         </li>
         <li>
-          <span class="wl-num" aria-hidden="true">3</span>
+          <span class="wl-num" aria-hidden="true">03</span>
           <h3>Work the queue</h3>
-          <p>Everyone works one list: Needs reply, Mine, P1, Waiting on customer, Done and Everything. Search, or filter by mailbox, topic or sender. Take an email so nobody else answers it.</p>
+          <p>Everyone works one list: Needs reply, Mine, High priority, Waiting on customer, Done and Everything. Search, or filter by mailbox, topic or sender. Take an email so nobody else answers it.</p>
         </li>
         <li>
-          <span class="wl-num" aria-hidden="true">4</span>
+          <span class="wl-num" aria-hidden="true">04</span>
           <h3>Reply and close</h3>
           <p>Reply from the page in the same conversation, then mark it Waiting on customer or Done. Made a mistake? Undo.</p>
         </li>
@@ -87,13 +99,13 @@
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-          <h3>Correct the AI</h3>
-          <p>Wrong topic, priority or needs-reply? Anyone can fix it, and the email moves to the right place at once.</p>
+          <h3>Correct the sorting</h3>
+          <p>Wrong topic, urgency or needs-reply? Anyone can fix it, and the email moves to the right place at once.</p>
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           <h3>Nothing slips</h3>
-          <p>A P1 waiting over 4 hours, or a P2 over a day, turns red. A new P1 also sends a Telegram alert.</p>
+          <p>A High email waiting over 4 hours, or a Medium one over a day, turns red. A new High email also sends a Telegram alert.</p>
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 15h8"/></svg>
@@ -103,22 +115,22 @@
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
           <h3>On your phone</h3>
-          <p>The same queue works on a phone, with the sidebar as a drawer. Light or dark, as your device prefers.</p>
+          <p>The same queue works on a phone, with the sidebar as a drawer. Light or dark: follow the device, or pick one.</p>
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <h3>Your own servers</h3>
-          <p>MailFlow and its AI (Mistral by default) run on the team's own server. Emails are kept 90 days, then cleaned up.</p>
+          <p>MailFlow runs on the team's own server, and so does its sorting model by default. Emails are kept 90 days, then cleaned up.</p>
         </li>
       </ul>
-      <p class="wl-admins"><b>For admins:</b> add accounts (email and password, or Continue with Google), connect mailboxes on the Integrations page, set up SMTP so any mailbox can send replies, and choose the AI provider and alerts.</p>
+      <p id="wl-admins" class="wl-admins"><b>For admins:</b> everything is in Settings. Add people (email and password, or Continue with Google), connect a mailbox in a minute, send replies from any address, choose the model that sorts the mail, and where alerts go.</p>
     </div>
   </section>
 </main>
 
 <footer class="wl-footer">
   <div class="wl-wrap wl-bar">
-    <span class="brand"><span class="mark" aria-hidden="true">M</span>MailFlow</span>
+    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow</span>
     <a href="/login">Sign in</a>
   </div>
 </footer>

@@ -8,22 +8,24 @@
 <meta name="description" content="Sign in to MailFlow: every mailbox in one queue, sorted by AI for the team.">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
 <script src="/static/login.js" defer></script>
 </head>
 <body class="login-page">
+<button type="button" class="icon-btn theme-corner" data-theme-toggle></button>
 <main class="auth">
   <section class="auth-pitch" aria-hidden="true">
-    <div class="brand"><span class="mark">M</span>MailFlow</div>
+    <a class="brand" href="/"><svg class="mark" viewBox="0 0 32 32"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow</a>
     <div class="pitch">
       <h2>Every mailbox.<br>One calm queue.</h2>
       <ul class="pitch-points">
         <li>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4M17 19h4"/></svg>
-          <span><b>Sorted before you look.</b> Topic, sender, P1 to P3 and the next step on every email.</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+          <span><b>Sorted before you look.</b> Topic, sender, High / Medium / Low and the next step on every email.</span>
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-          <span><b>Nothing slips.</b> A P1 waiting over 4 hours, or a P2 over a day, turns red.</span>
+          <span><b>Nothing slips.</b> A High email waiting over 4 hours, or a Medium one over a day, turns red.</span>
         </li>
         <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
@@ -31,16 +33,16 @@
         </li>
       </ul>
     </div>
-    <div class="pitch-preview">
-      <div class="pv-row"><span class="avatar c2">TB</span><span class="pv-main"><b>Team Byte Me</b><span>Devpost won't accept our video</span></span><span class="prio P1">P1</span></div>
-      <div class="pv-row"><span class="avatar c1">LK</span><span class="pv-main"><b>Lindiwe Khoza</b><span>Gold sponsorship: contract and invoice</span></span><span class="prio P1">P1</span></div>
-      <div class="pv-row"><span class="avatar c4">AZ</span><span class="pv-main"><b>Ayanda Zulu</b><span>Can I still register?</span></span><span class="prio P2">P2</span></div>
+    <div class="wl-queue pitch-preview">
+      <div class="wl-queue-row"><span class="prio High">High</span><span class="wl-who"><b>Team Byte Me</b><span>Devpost won't accept our video</span></span><span class="wl-age">25 min</span></div>
+      <div class="wl-queue-row"><span class="prio High">High</span><span class="wl-who"><b>Lindiwe Khoza</b><span>Gold sponsorship: contract and invoice</span></span><span class="wl-age">6 h</span></div>
+      <div class="wl-queue-row"><span class="prio Medium">Medium</span><span class="wl-who"><b>Ayanda Zulu</b><span>Can I still register?</span></span><span class="wl-age">1 d</span></div>
     </div>
   </section>
 
   <section class="auth-form">
     <div class="auth-card">
-      <div class="brand"><span class="mark" aria-hidden="true">M</span>MailFlow</div>
+      <a class="brand" href="/"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow</a>
       <h1>Sign in</h1>
       <p class="muted">Every mailbox, sorted for the team.</p>
       <a id="google" class="btn-google" href="/auth/google" data-google hidden>

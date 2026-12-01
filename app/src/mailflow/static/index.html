@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>MailFlow</title>
-<meta name="description" content="MailFlow: every mailbox in one queue, sorted by AI for the team.">
+<meta name="description" content="MailFlow: every mailbox in one queue, sorted for the team.">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
 <script src="/static/app.js" defer></script>
-<script src="/static/integrations.js" defer></script>
+<script src="/static/settings.js" defer></script>
 </head>
 <body class="app">
 <aside class="sidebar" id="sidebar" aria-label="Views and mailboxes">
   <div class="side-top">
-    <span class="brand"><span class="mark" aria-hidden="true">M</span><span class="brand-name">MailFlow</span></span>
+    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg><span class="brand-name">MailFlow</span></span>
     <button id="collapse" class="icon-btn collapse-btn" type="button" title="Collapse the sidebar  [" aria-label="Collapse the sidebar"></button>
   </div>
   <label class="search">
@@ -29,10 +30,12 @@
       <button id="guide-tip-close" type="button" class="guide-tip-close" aria-label="Hide this tip" title="Hide this tip">×</button>
     </div>
     <button id="sync" class="sync" type="button" title="Refresh now"></button>
-    <button id="user-btn" class="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"></button>
+    <div class="user-row">
+      <button id="user-btn" class="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"></button>
+      <button type="button" class="icon-btn theme-btn" data-theme-toggle></button>
+    </div>
     <div id="user-menu" class="menu" role="menu" hidden>
-      <button id="open-users" type="button" role="menuitem" data-icon="users" hidden>Manage users</button>
-      <button id="open-integrations" type="button" role="menuitem" data-icon="plug" hidden>Integrations</button>
+      <button id="open-settings" type="button" role="menuitem" data-icon="settings" hidden>Settings</button>
       <button id="open-password" type="button" role="menuitem" data-icon="key">Change password</button>
       <button id="open-shortcuts" type="button" role="menuitem" data-icon="keyboard">Keyboard shortcuts <kbd>?</kbd></button>
       <button id="open-guide" type="button" role="menuitem" data-icon="info">How MailFlow works</button>
@@ -47,6 +50,7 @@
   <section class="list" id="list" aria-label="Emails"></section>
   <section class="detail" id="detail" aria-label="Open email"></section>
 </main>
+<section id="settings" class="settings" aria-label="Settings" hidden></section>
 
 <p id="toast" class="toast" role="status" hidden></p>
 
@@ -58,7 +62,7 @@
       <p><span><kbd>J</kbd> <kbd>↓</kbd></span> Next email</p>
       <p><span><kbd>K</kbd> <kbd>↑</kbd></span> Previous email</p>
       <p><span><kbd>Esc</kbd></span> Close the email</p>
-      <p><span><kbd>1</kbd>–<kbd>6</kbd></span> Needs reply, Mine, P1, Waiting, Done, Everything</p>
+      <p><span><kbd>1</kbd>–<kbd>6</kbd></span> Needs reply, Mine, High priority, Waiting, Done, Everything</p>
       <p><span><kbd>/</kbd></span> Search</p>
       <p><span><kbd>[</kbd></span> Collapse or expand the sidebar</p>
     </section>
@@ -80,11 +84,11 @@
   <h2>How MailFlow works</h2>
   <ol class="guide-steps">
     <li><b>Collect.</b> About every minute, each connected mailbox is checked and new emails land here.</li>
-    <li><b>Sort.</b> An AI sets the topic, sender, priority P1–P3, whether it needs a reply, a summary and the next step.</li>
+    <li><b>Sort.</b> Each email gets a topic, who sent it, an urgency (High, Medium or Low), whether it needs a reply, a summary and the next step.</li>
     <li><b>Work the queue.</b> Switch views with <kbd>1</kbd>–<kbd>6</kbd>, move with <kbd>J</kbd> <kbd>K</kbd>, and take an email with <kbd>A</kbd> so nobody else answers it.</li>
     <li><b>Reply and close.</b> Reply in the same conversation, then <kbd>W</kbd> for waiting on the customer or <kbd>E</kbd> for done. <kbd>Z</kbd> undoes.</li>
   </ol>
-  <p class="guide-tipline"><b>Tip:</b> if the AI got the topic, priority or needs-reply wrong, change it on the email; it moves at once. Late emails turn red. Press <kbd>?</kbd> for every key.</p>
+  <p class="guide-tipline"><b>Tip:</b> if the topic, urgency or needs-reply is wrong, change it on the email; it moves at once. Late emails turn red. Press <kbd>?</kbd> for every key.</p>
   <div class="row-buttons"><button type="button" class="btn" data-close>Close</button></div>
 </dialog>
 
@@ -100,43 +104,6 @@
       <button type="button" class="btn" data-close>Cancel</button>
     </div>
   </form>
-</dialog>
-
-<dialog id="users-dialog">
-  <div class="dialog-body">
-    <div class="dialog-head">
-      <h2>Users</h2>
-      <button type="button" class="icon-btn" data-close aria-label="Close" data-icon="x"></button>
-    </div>
-    <table class="users">
-      <thead><tr><th>Person</th><th>Role</th><th>Signs in with</th><th></th></tr></thead>
-      <tbody id="users-body"></tbody>
-    </table>
-    <form id="add-user-form" class="add-user">
-      <h3>Add a user</h3>
-      <div class="grid">
-        <label>Name <input name="name" required></label>
-        <label>Email <input type="email" name="email" required></label>
-        <label><span id="first-password-label">First password (12+ characters)</span>
-          <input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
-        <label class="check"><input type="checkbox" name="is_admin"> Admin (can manage users)</label>
-      </div>
-      <p class="error" role="alert" hidden></p>
-      <div class="row-buttons">
-        <button type="submit" class="btn primary">Add user</button>
-      </div>
-    </form>
-  </div>
-</dialog>
-
-<dialog id="integrations-dialog" class="wide">
-  <div class="dialog-body">
-    <div class="dialog-head">
-      <h2>Integrations</h2>
-      <button type="button" class="icon-btn" data-close aria-label="Close" data-icon="x"></button>
-    </div>
-    <div id="integrations-body"></div>
-  </div>
 </dialog>
 
 <dialog id="reset-dialog" class="narrow">

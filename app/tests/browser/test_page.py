@@ -1,6 +1,6 @@
 """The page as a person uses it: signing in, the queue, the keys, triage with Undo, taking an
 email, correcting the AI, and email text that must stay text. Made-up emails (deck/demo_server.py):
-Needs reply holds 8, P1 first and oldest first."""
+Needs reply holds 8, High first and oldest first."""
 
 import time
 
@@ -49,7 +49,7 @@ def test_sign_in_shows_the_queue_in_order(page):
     sign_in(page)
     assert subjects(page) == REPLY_ORDER
     assert count(page, "Needs reply") == "8"
-    assert count(page, "P1") == "4"
+    assert count(page, "High priority") == "4"
     assert page.locator(".list-title").text_content() == "Needs reply"
 
 
@@ -123,7 +123,7 @@ def test_undo_on_an_email_not_in_the_list_adds_no_row(page):
 def test_switching_views_with_the_number_keys(page):
     sign_in(page)
     page.keyboard.press("3")
-    page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('P1')")
+    page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('High')")
     assert len(subjects(page)) == 4
     page.keyboard.press("1")
     page.wait_for_function("() => document.querySelector('.list-title')?.textContent === 'Needs reply'")
@@ -148,12 +148,12 @@ def test_correcting_the_priority_reorders_the_list_and_reaches_n8n(page):
     sign_in(page)
     page.locator("#list .item").first.click()
     page.wait_for_selector(".detail-tags select[aria-label=Priority]")
-    page.select_option(".detail-tags select[aria-label=Priority]", "P3")
+    page.select_option(".detail-tags select[aria-label=Priority]", "Low")
     page.wait_for_function("() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')")
-    assert subjects(page)[-1] == REPLY_ORDER[0]  # P3 now: last in Needs reply
-    wait_for_server(page, 3, "priority", "P3")
+    assert subjects(page)[-1] == REPLY_ORDER[0]  # Low now: last in Needs reply
+    wait_for_server(page, 3, "priority", "Low")
     row = next(r for r in demo_server.ROWS if r["id"] == 3)  # what the stand-in n8n now holds
-    assert (row["priority"], row["sorted_by"]) == ("P3", "person")
+    assert (row["priority"], row["sorted_by"]) == ("Low", "person")
 
 
 @pytest.fixture
@@ -203,3 +203,25 @@ def test_the_guide_opens_from_the_sidebar_tip_and_the_tip_stays_dismissed(page):
     page.wait_for_selector(".item")
     assert page.locator("#user-btn").is_visible()  # the sidebar is there; only the tip is gone
     assert not tip.is_visible()
+
+
+def test_the_theme_switch_steps_system_light_dark_and_is_remembered(page):
+    page.emulate_media(color_scheme="dark")
+    page.goto("/")
+    theme = "() => document.documentElement.dataset.theme"
+    assert page.evaluate(theme) == "dark"  # follows the system first
+    page.click("[data-theme-toggle]")
+    assert page.evaluate(theme) == "light"
+    background = "() => getComputedStyle(document.body).backgroundColor"
+    assert page.evaluate(background) == "rgb(255, 255, 255)"
+    sign_in(page)  # another page: the choice carries over, and the app has the switch too
+    assert page.evaluate(theme) == "light"
+    page.click("#sidebar [data-theme-toggle]")
+    assert page.evaluate(theme) == "dark"
+    assert page.evaluate(background) != "rgb(255, 255, 255)"
+    page.reload()
+    page.wait_for_selector(".item")
+    assert page.evaluate(theme) == "dark"
+    page.emulate_media(color_scheme="light")
+    page.click("#sidebar [data-theme-toggle]")  # back to the system's choice, which is now light
+    assert page.evaluate(theme) == "light"

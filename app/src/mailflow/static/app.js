@@ -5,7 +5,7 @@
 const VIEWS = [
   ["reply", "Needs reply", "reply"],
   ["mine", "Mine", "user"],
-  ["p1", "P1 · answer today", "flame"],
+  ["high", "High priority", "flame"],
   ["waiting", "Waiting on customer", "clock"],
   ["done", "Done", "check"],
   ["all", "Everything", "inbox"],
@@ -67,7 +67,7 @@ const ICONS = {
   logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "m16 17 5-5-5-5", "M21 12H9"],
   refresh: ["M3 12a9 9 0 0 1 15-6.7L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-15 6.7L3 16", "M8 16H3v5"],
   warning: ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z", "M12 9v4", "M12 17h.01"],
-  sparkles: ["M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z", "M19 17v4", "M17 19h4"],
+  list: ["M3 6h18", "M7 12h10", "M10 18h4"],
   arrowLeft: ["m12 19-7-7 7-7", "M19 12H5"],
   undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13"],
   info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 16v-4", "M12 8h.01"],
@@ -75,7 +75,12 @@ const ICONS = {
   user: ["M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2", "M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"],
   userPlus: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M19 8v6", "M22 11h-6"],
   pencil: ["M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"],
-  plug: ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"],
+  settings: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"],
+  mail: ["M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", "m22 7-10 6L2 7"],
+  cpu: ["M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z", "M9 9h6v6H9z", "M9 1v3", "M15 1v3", "M9 20v3", "M15 20v3", "M20 9h3", "M20 14h3", "M1 9h3", "M1 14h3"],
+  bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0"],
+  plus: ["M12 5v14", "M5 12h14"],
+  externalLink: ["M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"],
 };
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -94,7 +99,7 @@ function el(tag, props = {}, ...children) {
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
@@ -247,7 +252,7 @@ function show() {
 // (Done and Everything can be long, so they load when asked for).
 function loadOtherViews() {
   const s = state();
-  for (const view of ["reply", "p1", "waiting"]) {
+  for (const view of ["reply", "high", "waiting"]) {
     const key = listKey({ ...s, view });
     if (lists.has(key)) continue;
     const q = new URLSearchParams({ view, mailbox: s.mailbox, topic: s.topic, sender: s.sender });
@@ -291,7 +296,7 @@ function renderSidebar() {
   $("nav").replaceChildren(
     el("div", { class: "nav-group" },
       VIEWS.map(([key, label, iconName]) => navItem({
-        label, count: inbox.counts[key], active: inbox.view === key, hot: key === "p1", lead: icon(iconName),
+        label, count: inbox.counts[key], active: inbox.view === key, hot: key === "high", lead: icon(iconName),
         onclick: () => go({ view: key, id: "" }),
       }))),
     inbox.mailboxes.length ? el("div", { class: "nav-title", text: "Mailboxes" }) : null,
@@ -322,8 +327,7 @@ function renderUser() {
     avatar(me.name, "sm"),
     el("span", { class: "who" }, el("b", { text: me.name }), el("span", { text: me.email })),
     icon("chevronUp", "icon chev"));
-  $("open-users").hidden = !me.is_admin;
-  $("open-integrations").hidden = !me.is_admin;
+  $("open-settings").hidden = !me.is_admin;
   // A Google-only account has no password to change.
   $("open-password").hidden = Boolean(me.google_only);
   for (const item of document.querySelectorAll("[data-icon]")) item.prepend(icon(item.dataset.icon));
@@ -441,7 +445,7 @@ function shortTime(value, today, yesterday) {
 
 const EMPTY = {
   reply: ["All caught up", "Nothing needs a reply right now."],
-  p1: ["No P1s open", "Nothing urgent is waiting for you."],
+  high: ["Nothing urgent", "No High-priority email is waiting."],
   waiting: ["Nobody to wait for", "Emails you have answered show here until the sender writes back."],
   done: ["Nothing done yet", "Emails marked Done in the last 30 days show here."],
   all: ["No email yet", "Nothing arrived in the last 30 days."],
@@ -544,13 +548,13 @@ function renderList() {
         $("search").value = "";
         go({ mailbox: "", topic: "", sender: "", q: "", id: "" });
       }] })
-      : emptyState({ kind: ["reply", "p1"].includes(inbox.view) ? "good" : "", iconName: inbox.view === "reply" || inbox.view === "p1" ? "check" : "inbox", title, text }));
+      : emptyState({ kind: ["reply", "high"].includes(inbox.view) ? "good" : "", iconName: ["reply", "high"].includes(inbox.view) ? "check" : "inbox", title, text }));
     return;
   }
   // Worked out once per list, not once per row.
   rowContext = {
     selected: s.id,
-    mixed: ["all", "p1"].includes(inbox.view),
+    mixed: ["all", "high"].includes(inbox.view),
     hideBox: Boolean(s.mailbox),
     today: dayKey.format(new Date()),
     yesterday: dayKey.format(new Date(Date.now() - 86_400_000)),
@@ -740,7 +744,7 @@ function labelPicks(email) {
   const reply = email.needs_reply ? "yes" : "no";
   return [
     labelPick(`prio ${email.priority || ""}`, email.priority || "–", "Priority",
-      ["P1", "P2", "P3"].map((p) => [p, p]), email.priority, (value) => relabel(email.id, { priority: value })),
+      ["High", "Medium", "Low"].map((p) => [p, p]), email.priority, (value) => relabel(email.id, { priority: value })),
     labelPick(`chip topic ${TOPIC_CLASS[email.type] || ""}`, email.type || "No topic", "Topic",
       (inbox?.all_topics || []).map((t) => [t, t]), email.type, (value) => relabel(email.id, { type: value })),
     labelPick("chip", email.needs_reply ? "Needs a reply" : "No reply needed", "Needs a reply",
@@ -790,7 +794,7 @@ function emailView(email, { loading = false, draft = "", enter = false } = {}) {
         email.sender ? el("span", { class: "chip role", text: email.sender }) : null,
         el("span", { class: "boxname" }, el("span", { class: `dot ${colourOf(email.mailbox)}` }), email.mailbox || "")),
       el("section", { class: unsorted ? "ai unsorted" : "ai", "aria-label": "What the AI made of it" },
-        el("div", { class: "ai-label" }, icon(unsorted ? "warning" : "sparkles"), SORTED_BY[email.sorted_by] || SORTED_BY.ai),
+        el("div", { class: "ai-label" }, icon(unsorted ? "warning" : "list"), SORTED_BY[email.sorted_by] || SORTED_BY.ai),
         el("p", { class: "summary", text: email.summary || "" }),
         email.needs_reply && email.next_step
           ? el("div", { class: "next-step" }, icon("reply"), el("span", {}, el("b", { text: "Next step: " }), email.next_step))
@@ -813,7 +817,7 @@ function replyBox(email, draft) {
   if (!email.can_reply) {
     return el("p", { class: "note" }, icon("info"),
       el("span", {}, "Replies from this page are not set up for the ", el("b", { text: email.mailbox || "" }),
-        " mailbox: answer from your mail app, then mark it Waiting or Done here. An admin can set up SMTP under Integrations."));
+        " mailbox: answer from your mail app, then mark it Waiting or Done here. An admin can turn on replies in Settings → Mailboxes."));
   }
   if (email.status === "done") return null;
   const text = el("textarea", { rows: "6", required: true, placeholder: `Write to ${email.from_name || email.from_address}…`, "aria-label": "Reply" });
@@ -861,14 +865,14 @@ function replyBox(email, draft) {
 const IN_VIEW = {
   reply: (item) => item.needs_reply && item.status === "open",
   mine: (item) => item.assignee === me?.id && item.status !== "done",
-  p1: (item) => item.priority === "P1" && item.status !== "done",
+  high: (item) => item.priority === "High" && item.status !== "done",
   waiting: (item) => item.status === "waiting",
   done: (item) => item.status === "done",
   all: () => true,
 };
-// And its order (queue.py build): the working views P1 to P3 then oldest first, Done and
+// And its order (queue.py build): the working views High to Low then oldest first, Done and
 // Everything newest first. received_at is ISO 8601 in one format, so text order is time order.
-const RANK = { P1: 0, P2: 1, P3: 2 };
+const RANK = { High: 0, Medium: 1, Low: 2 };
 function comesBefore(view, a, b) {
   if (view === "done" || view === "all") return a.received_at > b.received_at;
   const ra = RANK[a.priority] ?? 3;
@@ -1122,104 +1126,6 @@ $("password-form").addEventListener("submit", async (event) => {
 
 let googleSignIn = false; // whether "Continue with Google" is on; then a user may have no password
 
-function badge(text, cls = "") {
-  return el("span", { class: `chip ${cls}`.trim(), text });
-}
-
-async function loadUsers() {
-  const users = await api("/api/users");
-  $("users-body").replaceChildren(...users.map((user) => {
-    const self = user.id === me.id;
-    const ways = [
-      user.google_only ? null : badge("Password"),
-      user.google_linked ? badge("Google", "google") : user.google_only ? badge("Google, not yet used", "google") : null,
-    ];
-    const actions = self ? [el("span", { class: "muted small", text: "That's you" })] : [
-      el("button", {
-        type: "button", class: "btn small",
-        onclick: () => openReset(user),
-      }, user.google_only ? "Set a password" : "Reset password"),
-      el("button", {
-        type: "button", class: user.active ? "btn small danger" : "btn small",
-        onclick: () => userAction(`/api/users/${user.id}/${user.active ? "disable" : "enable"}`),
-      }, user.active ? "Disable" : "Enable"),
-    ];
-    return el("tr", { class: user.active ? "" : "disabled" },
-      el("td", {}, el("span", { class: "person" }, avatar(user.name, "sm"),
-        el("span", { class: "who" }, el("b", { text: user.name }), el("span", { text: user.email })))),
-      el("td", {}, badge(user.is_admin ? "Admin" : "Staff", user.is_admin ? "role" : ""), user.active ? null : badge("Disabled", "off")),
-      el("td", {}, el("span", { class: "chips" }, ways)),
-      el("td", {}, el("span", { class: "row-actions" }, actions)));
-  }));
-}
-
-async function userAction(path, body = {}) {
-  try {
-    await api(path, { method: "POST", body });
-    toast("Saved.");
-    await loadUsers();
-  } catch (error) {
-    toast(error.message, true);
-  }
-}
-
-let resetting = null;
-function openReset(user) {
-  resetting = user;
-  $("reset-who").textContent = `${user.name} · ${user.email}`;
-  $("reset-form").reset();
-  openDialog($("reset-dialog"));
-}
-$("reset-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    await api(`/api/users/${resetting.id}/reset`, { method: "POST", body: { password: event.target.password.value } });
-    $("reset-dialog").close();
-    toast(`New password set for ${resetting.name}.`);
-    await loadUsers();
-  } catch (error) {
-    formError(event.target, error.message);
-  }
-});
-
-// With Google sign-in on, the first password may stay empty: that person signs in with Google only.
-function setPasswordRule() {
-  const input = $("add-user-form").password;
-  input.required = !googleSignIn;
-  if (googleSignIn) input.removeAttribute("minlength");
-  $("first-password-label").textContent = googleSignIn
-    ? "First password (leave empty: Google sign-in only)"
-    : "First password (12+ characters)";
-}
-
-$("open-users").addEventListener("click", async () => {
-  try {
-    await loadUsers();
-    openDialog($("users-dialog"));
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-$("add-user-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.target;
-  try {
-    await api("/api/users", {
-      method: "POST",
-      body: { name: form.name.value, email: form.email.value, password: form.password.value, is_admin: form.is_admin.checked },
-    });
-    const googleOnly = !form.password.value;
-    form.reset();
-    form.querySelector(".error").hidden = true;
-    toast(googleOnly
-      ? "User added. They sign in with Continue with Google, using that email address."
-      : "User added. Give them their first password; they can change it after signing in.");
-    await loadUsers();
-  } catch (error) {
-    formError(form, error.message);
-  }
-});
-
 $("logout").addEventListener("click", async () => {
   try {
     await api("/api/logout", { method: "POST" });
@@ -1275,6 +1181,14 @@ const KEYS = {
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
   if (document.querySelector("dialog[open]") || typing(event.target) || !$("user-menu").hidden) return;
+  // Settings covers the queue: its keys rest there, and Esc goes back to the inbox.
+  if (!$("settings").hidden) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSettings();
+    }
+    return;
+  }
   const handler = KEYS[event.key];
   if (!handler) return;
   event.preventDefault();
@@ -1304,7 +1218,6 @@ document.addEventListener("keydown", (event) => {
     first = render();
   }
   renderUser();
-  setPasswordRule();
   await first;
   setInterval(backgroundRefresh, REFRESH_MS);
   document.addEventListener("visibilitychange", backgroundRefresh);
