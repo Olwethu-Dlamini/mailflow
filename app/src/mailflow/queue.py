@@ -12,13 +12,25 @@ TOPICS = [
     "Platform notification", "Marketing", "Other",
 ]
 SENDERS = ["Participant", "Sponsor", "Mentor/Judge", "Volunteer", "Vendor/Venue", "Press", "Organiser", "Automated", "Other"]
-VIEWS = ["reply", "mine", "p1", "waiting", "done", "all"]
-LATE_AFTER_HOURS = {"P1": 4, "P2": 24}
-PRIORITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
+VIEWS = ["reply", "mine", "high", "waiting", "done", "all"]
+PRIORITIES = ("High", "Medium", "Low")
+LATE_AFTER_HOURS = {"High": 4, "Medium": 24}
+PRIORITY_RANK = {"High": 0, "Medium": 1, "Low": 2}
+# What rows sorted before the rename say, until tools/migrate_priority.py has rewritten them in n8n.
+LEGACY_PRIORITIES = {"P1": "High", "P2": "Medium", "P3": "Low"}
 ITEM_FIELDS = (
     "id", "message_id", "mailbox", "from_name", "from_address", "subject", "summary",
     "next_step", "type", "priority", "sender", "received_at", "sorted_by",
 )
+
+
+def with_priority(row: dict) -> dict:
+    """The row with its priority as High, Medium or Low, for every row read from n8n: old rows say
+    P1-P3, and anything else counts as Medium, as Process email does when the AI gives no answer."""
+    value = row.get("priority")
+    if value not in PRIORITY_RANK:
+        row["priority"] = LEGACY_PRIORITIES.get(value, "Medium")
+    return row
 
 
 def status_of(row: dict) -> str:
@@ -40,7 +52,7 @@ def _received(row: dict) -> float:
 
 IN_VIEW = {
     "reply": lambda r: needs_reply(r) and status_of(r) == "open",
-    "p1": lambda r: r.get("priority") == "P1" and status_of(r) != "done",
+    "high": lambda r: r.get("priority") == "High" and status_of(r) != "done",
     "waiting": lambda r: status_of(r) == "waiting",
     "done": lambda r: status_of(r) == "done",
     "all": lambda r: True,

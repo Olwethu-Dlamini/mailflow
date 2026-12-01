@@ -236,7 +236,7 @@
             {
               "id": "1f9649e1-7566-46b0-83b1-42d95bff9bf5",
               "name": "priority",
-              "value": "P3",
+              "value": "Low",
               "type": "string"
             },
             {
@@ -293,9 +293,9 @@
       "parameters": {
         "text": "=From: {{ $json.from_name }} <{{ $json.from_address }}>\nSubject: {{ $json.subject }}\n\n{{ ($json.body || '').slice(0, 4000) }}",
         "schemaType": "manual",
-        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"type\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Registration\",\n        \"Team\",\n        \"Rules & judging\",\n        \"Submission\",\n        \"Sponsorship\",\n        \"Mentor/Judge\",\n        \"Volunteer\",\n        \"Logistics\",\n        \"Prizes & payouts\",\n        \"Media/press\",\n        \"Withdrawal\",\n        \"Code of conduct\",\n        \"Platform notification\",\n        \"Marketing\",\n        \"Other\"\n      ],\n      \"description\": \"The topic, chosen with the topic rules in the instructions.\"\n    },\n    \"priority\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"P1\",\n        \"P2\",\n        \"P3\"\n      ],\n      \"description\": \"P1, P2 or P3, chosen with the priority rules in the instructions.\"\n    },\n    \"sender\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Participant\",\n        \"Sponsor\",\n        \"Mentor/Judge\",\n        \"Volunteer\",\n        \"Vendor/Venue\",\n        \"Press\",\n        \"Organiser\",\n        \"Automated\",\n        \"Other\"\n      ],\n      \"description\": \"Who wrote the email, chosen with the sender rules in the instructions.\"\n    },\n    \"needs_reply\": {\n      \"type\": \"boolean\",\n      \"description\": \"true if an organiser must answer this email, false for automatic messages, newsletters and simple thank-yous\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"What the email says, one short sentence, at most 15 words\"\n    },\n    \"next_step\": {\n      \"type\": \"string\",\n      \"description\": \"What the organisers should do next, at most 12 words, starting with a verb\"\n    }\n  },\n  \"required\": [\n    \"type\",\n    \"priority\",\n    \"sender\",\n    \"needs_reply\",\n    \"summary\",\n    \"next_step\"\n  ]\n}",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"type\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Registration\",\n        \"Team\",\n        \"Rules & judging\",\n        \"Submission\",\n        \"Sponsorship\",\n        \"Mentor/Judge\",\n        \"Volunteer\",\n        \"Logistics\",\n        \"Prizes & payouts\",\n        \"Media/press\",\n        \"Withdrawal\",\n        \"Code of conduct\",\n        \"Platform notification\",\n        \"Marketing\",\n        \"Other\"\n      ],\n      \"description\": \"The topic, chosen with the topic rules in the instructions.\"\n    },\n    \"priority\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"High\",\n        \"Medium\",\n        \"Low\"\n      ],\n      \"description\": \"High, Medium or Low, chosen with the priority rules in the instructions.\"\n    },\n    \"sender\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Participant\",\n        \"Sponsor\",\n        \"Mentor/Judge\",\n        \"Volunteer\",\n        \"Vendor/Venue\",\n        \"Press\",\n        \"Organiser\",\n        \"Automated\",\n        \"Other\"\n      ],\n      \"description\": \"Who wrote the email, chosen with the sender rules in the instructions.\"\n    },\n    \"needs_reply\": {\n      \"type\": \"boolean\",\n      \"description\": \"true if an organiser must answer this email, false for automatic messages, newsletters and simple thank-yous\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"What the email says, one short sentence, at most 15 words\"\n    },\n    \"next_step\": {\n      \"type\": \"string\",\n      \"description\": \"What the organisers should do next, at most 12 words, starting with a verb\"\n    }\n  },\n  \"required\": [\n    \"type\",\n    \"priority\",\n    \"sender\",\n    \"needs_reply\",\n    \"summary\",\n    \"next_step\"\n  ]\n}",
         "options": {
-          "systemPromptTemplate": "You sort emails that arrive at the organisers of a hackathon. Read the email and fill in every field.\n\nChoose the topic (\"type\") by asking: what does this email mainly want? Pick exactly one:\n- Registration: ONLY signing up, tickets, a place on the waiting list, or confirming attendance.\n- Team: finding teammates, forming, changing or merging a team.\n- Rules & judging: what is allowed, eligibility of a project, judging criteria, scores, results.\n- Submission: handing in a project, deadlines, extensions, upload or Devpost problems.\n- Sponsorship: a company GIVING money or support to the hackathon as a sponsor: packages, benefits, logos, contracts, sponsor invoices.\n- Mentor/Judge: mentors or judges: invitations, availability, judging schedule.\n- Volunteer: offering to help, volunteer shifts.\n- Logistics: venue, power, WiFi, schedule, travel, accommodation, food and dietary needs, parking, accessibility, visa or invitation letters.\n- Prizes & payouts: prize money, paying winners, bank details.\n- Media/press: journalists, interviews, photos, filming, blog or social media requests.\n- Withdrawal: someone cancels or can no longer attend.\n- Code of conduct: harassment, feeling unsafe, discrimination, inappropriate behaviour, reports about another person.\n- Platform notification: automatic messages from Devpost, Eventbrite, Luma, MLH, Google Forms.\n- Marketing: newsletters, promotions, and suppliers trying to SELL us something (discounts, quotes for products or services).\n- Other: none of the above.\nMost emails are NOT Registration. A participant asking about food, rules, teams or submissions gets that topic, not Registration.\n\nChoose the sender: Participant, Sponsor, Mentor/Judge, Volunteer, Vendor/Venue (venue, catering, swag, printing or other supplier), Press, Organiser, Automated, or Other.\n\nPriority: P1 = answer today (code of conduct or safety, a problem during the event such as power or venue, a submission problem near the deadline, sponsor commitments, payments or prize money). P2 = answer this week (normal questions, registrations, teams, logistics, mentors, volunteers, press). P3 = no answer needed (thanks, FYI, notifications, newsletters).\n\nneeds_reply is true when an organiser must answer. summary: one short sentence, at most 15 words. next_step: what the organisers should do next, at most 12 words, starting with a verb.\n\nAnswer with the values only, as one JSON object with exactly these six keys. Do not repeat or describe the schema. The form is:\n{\"type\": \"<one topic from the list>\", \"priority\": \"<P1, P2 or P3>\", \"sender\": \"<one sender from the list>\", \"needs_reply\": <true or false>, \"summary\": \"<one short sentence>\", \"next_step\": \"<what to do next>\"}"
+          "systemPromptTemplate": "You sort emails that arrive at the organisers of a hackathon. Read the email and fill in every field.\n\nChoose the topic (\"type\") by asking: what does this email mainly want? Pick exactly one:\n- Registration: ONLY signing up, tickets, a place on the waiting list, or confirming attendance.\n- Team: finding teammates, forming, changing or merging a team.\n- Rules & judging: what is allowed, eligibility of a project, judging criteria, scores, results.\n- Submission: handing in a project, deadlines, extensions, upload or Devpost problems.\n- Sponsorship: a company GIVING money or support to the hackathon as a sponsor: packages, benefits, logos, contracts, sponsor invoices.\n- Mentor/Judge: mentors or judges: invitations, availability, judging schedule.\n- Volunteer: offering to help, volunteer shifts.\n- Logistics: venue, power, WiFi, schedule, travel, accommodation, food and dietary needs, parking, accessibility, visa or invitation letters.\n- Prizes & payouts: prize money, paying winners, bank details.\n- Media/press: journalists, interviews, photos, filming, blog or social media requests.\n- Withdrawal: someone cancels or can no longer attend.\n- Code of conduct: harassment, feeling unsafe, discrimination, inappropriate behaviour, reports about another person.\n- Platform notification: automatic messages from Devpost, Eventbrite, Luma, MLH, Google Forms.\n- Marketing: newsletters, promotions, and suppliers trying to SELL us something (discounts, quotes for products or services).\n- Other: none of the above.\nMost emails are NOT Registration. A participant asking about food, rules, teams or submissions gets that topic, not Registration.\n\nChoose the sender: Participant, Sponsor, Mentor/Judge, Volunteer, Vendor/Venue (venue, catering, swag, printing or other supplier), Press, Organiser, Automated, or Other.\n\nPriority: High = answer today (code of conduct or safety, a problem during the event such as power or venue, a submission problem near the deadline, sponsor commitments, payments or prize money). Medium = answer within a day (normal questions, registrations, teams, logistics, mentors, volunteers, press). Low = no rush, or no answer needed (thanks, FYI, notifications, newsletters).\n\nneeds_reply is true when an organiser must answer. summary: one short sentence, at most 15 words. next_step: what the organisers should do next, at most 12 words, starting with a verb.\n\nAnswer with the values only, as one JSON object with exactly these six keys. Do not repeat or describe the schema. The form is:\n{\"type\": \"<one topic from the list>\", \"priority\": \"<High, Medium or Low>\", \"sender\": \"<one sender from the list>\", \"needs_reply\": <true or false>, \"summary\": \"<one short sentence>\", \"next_step\": \"<what to do next>\"}"
         }
       }
     },
@@ -349,7 +349,7 @@
     },
     {
       "id": "97185b28-ea97-479e-a76d-5c0791594e36",
-      "name": "P1?",
+      "name": "High?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
@@ -368,7 +368,7 @@
             {
               "id": "841a1bad-8564-4117-b1e2-856b34e98dbd",
               "leftValue": "={{ $json.priority }}",
-              "rightValue": "P1",
+              "rightValue": "High",
               "operator": {
                 "type": "string",
                 "operation": "equals"
@@ -392,7 +392,7 @@
       ],
       "parameters": {
         "chatId": "YOUR_TELEGRAM_CHAT_ID",
-        "text": "=🔴 P1 email: answer today\nMailbox: {{ $json.mailbox }} · {{ $json.type }} · from a {{ $json.sender }}\nFrom: {{ $json.from_name }} <{{ $json.from_address }}>\nSubject: {{ $json.subject }}\n{{ $json.summary }}\nNext: {{ $json.next_step }}",
+        "text": "=🔴 High priority email: answer today\nMailbox: {{ $json.mailbox }} · {{ $json.type }} · from a {{ $json.sender }}\nFrom: {{ $json.from_name }} <{{ $json.from_address }}>\nSubject: {{ $json.subject }}\n{{ $json.summary }}\nNext: {{ $json.next_step }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -487,7 +487,7 @@
             {
               "id": "b5d89082-5551-4b98-b1a4-45bb27d5eb47",
               "name": "priority",
-              "value": "={{ $json.output ? $json.output.priority : 'P2' }}",
+              "value": "={{ $json.output ? $json.output.priority : 'Medium' }}",
               "type": "string"
             },
             {
@@ -649,7 +649,7 @@
       "main": [
         [
           {
-            "node": "P1?",
+            "node": "High?",
             "type": "main",
             "index": 0
           }
@@ -689,7 +689,7 @@
         ]
       ]
     },
-    "P1?": {
+    "High?": {
       "main": [
         [
           {

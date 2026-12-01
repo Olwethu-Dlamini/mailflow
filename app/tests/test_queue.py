@@ -1,11 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
-from mailflow.queue import build
+import pytest
+
+from mailflow.queue import build, with_priority
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
 
-def row(id, priority="P2", hours_ago=1.0, status="open", needs_reply=True, **extra):
+def row(id, priority="Medium", hours_ago=1.0, status="open", needs_reply=True, **extra):
     return {
         "id": id,
         "message_id": f"<m{id}@x>",
@@ -33,50 +35,76 @@ def test_new_and_empty_status_read_as_open():
     assert inbox["counts"]["reply"] == 2
 
 
-def test_p1_open_needs_reply_is_late_after_4_hours():
-    inbox = build([row(1, "P1", hours_ago=5), row(2, "P1", hours_ago=3)], "reply", "", "", "", NOW)
+def test_high_open_needs_reply_is_late_after_4_hours():
+    inbox = build([row(1, "High", hours_ago=5), row(2, "High", hours_ago=3)], "reply", "", "", "", NOW)
     late = {item["id"]: item["late"] for item in inbox["items"]}
     assert late == {1: True, 2: False}
     assert inbox["items"][0]["waiting"] == "5 h"
 
 
-def test_p2_is_not_late_before_24_hours():
-    inbox = build([row(1, "P2", hours_ago=23), row(2, "P2", hours_ago=25)], "reply", "", "", "", NOW)
-    assert {item["id"]: item["late"] for item in inbox["items"]} == {1: False, 2: True}
+def test_medium_is_not_late_before_24_hours_and_low_is_never_late():
+    rows = [row(1, "Medium", hours_ago=23), row(2, "Medium", hours_ago=25), row(3, "Low", hours_ago=200)]
+    inbox = build(rows, "reply", "", "", "", NOW)
+    assert {item["id"]: item["late"] for item in inbox["items"]} == {1: False, 2: True, 3: False}
 
 
 def test_waiting_and_done_are_never_late_and_show_no_waiting_label():
-    inbox = build([row(1, "P1", hours_ago=50, status="waiting")], "all", "", "", "", NOW)
+    inbox = build([row(1, "High", hours_ago=50, status="waiting")], "all", "", "", "", NOW)
     assert inbox["items"][0]["late"] is False
     assert inbox["items"][0]["waiting"] == ""
 
 
-def test_reply_view_sorts_p1_first_then_oldest_first():
-    rows = [row(1, "P2", hours_ago=10), row(2, "P1", hours_ago=1), row(3, "P1", hours_ago=2), row(4, "P3", hours_ago=30)]
+def test_reply_view_sorts_high_first_then_oldest_first():
+    rows = [row(1, "Medium", hours_ago=10), row(2, "High", hours_ago=1), row(3, "High", hours_ago=2), row(4, "Low", hours_ago=30)]
     assert ids(build(rows, "reply", "", "", "", NOW)) == [3, 2, 1, 4]
 
 
 def test_all_view_sorts_newest_first():
-    rows = [row(1, "P1", hours_ago=10), row(2, "P3", hours_ago=1), row(3, "P2", hours_ago=5)]
+    rows = [row(1, "High", hours_ago=10), row(2, "Low", hours_ago=1), row(3, "Medium", hours_ago=5)]
     assert ids(build(rows, "all", "", "", "", NOW)) == [2, 3, 1]
 
 
 def test_views_select_the_right_rows():
     rows = [
-        row(1, "P1", status="done"),
-        row(2, "P1", status="waiting"),
-        row(3, "P2", needs_reply=False),
-        row(4, "P2"),
+        row(1, "High", status="done"),
+        row(2, "High", status="waiting"),
+        row(3, "Medium", needs_reply=False),
+        row(4, "Medium"),
     ]
-    assert ids(build(rows, "p1", "", "", "", NOW)) == [2]
+    assert ids(build(rows, "high", "", "", "", NOW)) == [2]
     assert ids(build(rows, "waiting", "", "", "", NOW)) == [2]
     assert ids(build(rows, "done", "", "", "", NOW)) == [1]
     assert ids(build(rows, "reply", "", "", "", NOW)) == [4]
-    assert build(rows, "reply", "", "", "", NOW)["counts"] == {"reply": 1, "mine": 0, "p1": 1, "waiting": 1, "done": 1, "all": 4}
+    assert build(rows, "reply", "", "", "", NOW)["counts"] == {"reply": 1, "mine": 0, "high": 1, "waiting": 1, "done": 1, "all": 4}
+
+
+def test_the_old_p1_view_name_is_not_a_view_any_more():
+    inbox = build([row(1, "High"), row(2, "Low", needs_reply=False)], "p1", "", "", "", NOW)
+    assert (inbox["view"], ids(inbox)) == ("reply", [1])
+
+
+@pytest.mark.parametrize(("stored", "read"), [
+    ("P1", "High"), ("P2", "Medium"), ("P3", "Low"),  # rows sorted before the rename
+    ("High", "High"), ("Medium", "Medium"), ("Low", "Low"),
+    ("", "Medium"), (None, "Medium"), ("Urgent", "Medium"), ("high", "Medium"),
+])
+def test_stored_priorities_read_as_high_medium_or_low(stored, read):
+    assert with_priority({"id": 1, "priority": stored})["priority"] == read
+
+
+def test_a_row_without_a_priority_reads_as_medium():
+    assert with_priority({"id": 1}) == {"id": 1, "priority": "Medium"}
+
+
+def test_an_old_p1_row_is_late_and_first_once_read():
+    rows = [with_priority(row(1, "P2", hours_ago=30)), with_priority(row(2, "P1", hours_ago=5))]
+    inbox = build(rows, "high", "", "", "", NOW)
+    assert [(item["id"], item["priority"], item["late"]) for item in inbox["items"]] == [(2, "High", True)]
+    assert ids(build(rows, "reply", "", "", "", NOW)) == [2, 1]
 
 
 def test_mine_is_my_assigned_emails_that_are_not_done_sorted_like_the_queue():
-    rows = [row(1, "P2", hours_ago=5), row(2, "P1", hours_ago=1), row(3, status="done"), row(4)]
+    rows = [row(1, "Medium", hours_ago=5), row(2, "High", hours_ago=1), row(3, status="done"), row(4)]
     assigned = {1: 7, 2: 7, 3: 7, 4: 8}
     inbox = build(rows, "mine", "", "", "", NOW, assigned, me=7)
     assert ids(inbox) == [2, 1]

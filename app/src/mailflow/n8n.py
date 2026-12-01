@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from .config import Settings
+from .queue import with_priority
 
 log = logging.getLogger(__name__)
 
@@ -45,12 +46,13 @@ def _filter(column: str, condition: str, value, *more: tuple[str, str, object]) 
     return json.dumps({"type": "and", "filters": filters})
 
 
-def _trim(row: dict) -> dict:
+def _incoming(row: dict) -> dict:
+    """A row as read from n8n, made safe to keep and show: long texts cut, the priority in today's words."""
     for field, limit in FIELD_LIMITS.items():
         value = row.get(field)
         if isinstance(value, str) and len(value) > limit:
             row[field] = value[:limit]
-    return row
+    return with_priority(row)
 
 
 class Engine:
@@ -136,7 +138,7 @@ class Engine:
         rows: list[dict] = []
         while True:
             body = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json()
-            rows.extend(_trim(row) for row in body.get("data", []))
+            rows.extend(_incoming(row) for row in body.get("data", []))
             cursor = body.get("nextCursor")
             if not cursor or len(rows) >= ROW_CAP:
                 break
@@ -176,7 +178,7 @@ class Engine:
         params = {"limit": "1", "filter": _filter("id", "eq", row_id)}
         body = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json()
         data = body.get("data", [])
-        return _trim(data[0]) if data else None
+        return _incoming(data[0]) if data else None
 
     async def set_status(self, row_id: int, to: str) -> None:
         if to not in STATUSES:

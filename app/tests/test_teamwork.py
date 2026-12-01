@@ -140,14 +140,14 @@ def test_each_email_keeps_who_did_what_newest_first(team):
     assign(staff, 1, ids["staff"])
     staff.post("/api/emails/1/status", json={"to": "waiting"}, headers=H)
     staff.post("/api/emails/1/reply", json={"text": "Refund done"}, headers=H)
-    boss.post("/api/emails/1/labels", json={"priority": "P2"}, headers=H)
+    boss.post("/api/emails/1/labels", json={"priority": "Medium"}, headers=H)
     assign(boss, 1, ids["thabo"])
     staff.post("/api/emails/1/status", json={"to": "open"}, headers=H)
     log = [(entry["name"], entry["text"]) for entry in staff.get("/api/emails/1/activity").json()]
     assert log == [
         ("Staff", "reopened it"),
         ("Boss", "gave it to Thabo"),
-        ("Boss", "changed the priority from P1 to P2"),
+        ("Boss", "changed the priority from High to Medium"),
         ("Staff", "sent a reply"),
         ("Staff", "marked it Waiting on customer"),
         ("Staff", "took it"),
@@ -166,19 +166,20 @@ def test_activity_needs_a_login(team):
 def test_correcting_labels_writes_them_to_n8n_and_marks_the_email_as_corrected(team):
     client, engine, _, _ = team
     staff = client("staff")
-    response = staff.post("/api/emails/2/labels", json={"type": "Sponsorship", "priority": "P1", "needs_reply": False}, headers=H)
+    response = staff.post("/api/emails/2/labels", json={"type": "Sponsorship", "priority": "High", "needs_reply": False}, headers=H)
     assert response.status_code == 200, response.text
-    assert engine.fields == [(2, {"type": "Sponsorship", "priority": "P1", "needs_reply": False, "sorted_by": "person"})]
+    assert engine.fields == [(2, {"type": "Sponsorship", "priority": "High", "needs_reply": False, "sorted_by": "person"})]
     texts = [entry["text"] for entry in staff.get("/api/emails/2/activity").json()]
-    assert texts == ["changed the priority from P2 to P1, the topic to Sponsorship, and marked it as needing no reply"]
+    assert texts == ["changed the priority from Medium to High, the topic to Sponsorship, and marked it as needing no reply"]
 
 
 @pytest.mark.parametrize("body", [
     {"type": "Not a topic"},
-    {"priority": "P9"},
+    {"priority": "P1"},  # the old name is no longer a priority
+    {"priority": "high"},
     {"needs_reply": "yes"},
     {},
-    {"priority": "P1"},  # already P1: nothing to change
+    {"priority": "High"},  # already High: nothing to change
 ])
 def test_labels_must_be_known_values_and_change_something(team, body):
     client, engine, _, _ = team

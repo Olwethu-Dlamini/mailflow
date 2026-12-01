@@ -90,7 +90,6 @@ class Labels(BaseModel):
 STATUS_DONE_TEXT = {"open": "reopened it", "waiting": "marked it Waiting on customer", "done": "marked it Done"}
 # An n8n row id as it may appear in a path: what SQLite can store, so no request can make it fail.
 RowId = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
-PRIORITIES = ("P1", "P2", "P3")
 
 
 class NewUser(BaseModel):
@@ -453,7 +452,7 @@ def create_app(
             if result == "cannot":
                 raise ApiError(400, "Not sent: n8n refused this reply.")
         else:
-            raise ApiError(400, "Replies from this mailbox are not set up: an admin can add SMTP under Integrations.")
+            raise ApiError(400, "Replies from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
         _note(row_id, user, "sent a reply")
         log.info("%s replied to email %d", user.email, row_id)
         return {"result": "sent"}
@@ -504,8 +503,8 @@ def create_app(
     async def labels(row_id: RowId, body: Labels, user: User = Depends(current_user)):
         if body.type is not None and body.type not in queue.TOPICS:
             raise ApiError(400, "Unknown topic.")
-        if body.priority is not None and body.priority not in PRIORITIES:
-            raise ApiError(400, "Priority is P1, P2 or P3.")
+        if body.priority is not None and body.priority not in queue.PRIORITIES:
+            raise ApiError(400, "Priority is High, Medium or Low.")
         row = await _row(row_id)
         changes, said = {}, []
         if body.priority is not None and body.priority != row.get("priority"):

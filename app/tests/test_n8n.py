@@ -162,7 +162,7 @@ async def test_changes_made_during_a_background_read_are_not_lost():
             reads += 1
             if reads == 2:
                 await release.wait()  # n8n answers with what it had when the read began
-            return httpx.Response(200, json={"data": [{"id": 1, "status": "open", "priority": "P3"}], "nextCursor": None})
+            return httpx.Response(200, json={"data": [{"id": 1, "status": "open", "priority": "Low"}], "nextCursor": None})
         patches.append(json.loads(request.content)["data"])
         return httpx.Response(200, json=True)
 
@@ -173,12 +173,12 @@ async def test_changes_made_during_a_background_read_are_not_lost():
     await asyncio.sleep(0)
     clock[0] = 21.0
     await e.set_status(1, "done")
-    await e.set_fields(1, {"priority": "P1", "sorted_by": "person"})
+    await e.set_fields(1, {"priority": "High", "sorted_by": "person"})
     release.set()
     await e._reading
     row = (await e.recent_rows())[0]
-    assert (row["status"], row["priority"], row["sorted_by"]) == ("done", "P1", "person")
-    assert patches == [{"status": "done"}, {"priority": "P1", "sorted_by": "person"}]
+    assert (row["status"], row["priority"], row["sorted_by"]) == ("done", "High", "person")
+    assert patches == [{"status": "done"}, {"priority": "High", "sorted_by": "person"}]
 
 
 async def test_an_email_in_the_cached_list_opens_without_asking_n8n():
@@ -233,6 +233,14 @@ async def test_get_row_returns_none_when_missing():
         return httpx.Response(200, json={"data": [], "nextCursor": None})
 
     assert await engine(handler).get_row(5) is None
+
+
+async def test_rows_sorted_before_the_rename_read_as_high_medium_low():
+    stored = [{"id": 1, "priority": "P1"}, {"id": 2, "priority": "P2"}, {"id": 3, "priority": "P3"}, {"id": 4, "priority": "Low"}, {"id": 5}]
+    handler, calls = counting(stored)
+    assert [r["priority"] for r in await engine(handler).recent_rows()] == ["High", "Medium", "Low", "Low", "Medium"]
+    assert (await engine(handler).get_row(1))["priority"] == "High"  # no list yet: one email read from n8n
+    assert calls["one"] == 1
 
 
 async def test_connection_error_and_server_errors_raise_engine_down():

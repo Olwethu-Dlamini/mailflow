@@ -26,9 +26,9 @@ SETTINGS = Settings(
     site_origin=ORIGIN,
 )
 ROWS = [
-    {"id": 1, "message_id": "<a@x>", "mailbox": "gmail", "priority": "P1", "status": "open", "needs_reply": True,
+    {"id": 1, "message_id": "<a@x>", "mailbox": "gmail", "priority": "High", "status": "open", "needs_reply": True,
      "received_at": "2026-11-19T08:00:00Z", "subject": "Charged twice", "body": "<script>alert(1)</script>"},
-    {"id": 2, "message_id": "<b@x>", "mailbox": "22112002", "priority": "P2", "status": "open", "needs_reply": True,
+    {"id": 2, "message_id": "<b@x>", "mailbox": "22112002", "priority": "Medium", "status": "open", "needs_reply": True,
      "received_at": "2026-11-19T09:00:00Z", "subject": "Quote", "body": "hello"},
 ]
 
