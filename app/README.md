@@ -228,7 +228,8 @@ older MailFlow site block with the tunnel-only one; since 2026-11-27).
 
 ### Update everything in one go
 
-[`deploy/deploy-all.sh`](deploy/deploy-all.sh) wraps the steps of an update, on `ai`:
+[`deploy/deploy-all.sh`](deploy/deploy-all.sh) wraps the steps of an update, on `ai` (every step,
+from the laptop's SSH session to the browser check: [docs/DEPLOY-STEPS.md](../docs/DEPLOY-STEPS.md)):
 
 ```bash
 wget -qO /tmp/deploy-all.sh https://raw.githubusercontent.com/Olwethu-Dlamini/mailflow/main/app/deploy/deploy-all.sh && sudo bash /tmp/deploy-all.sh
