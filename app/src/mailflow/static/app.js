@@ -150,6 +150,9 @@ class ApiError extends Error {
 
 async function api(path, { method = "GET", body } = {}) {
   const options = { method, headers: { "X-MailFlow": "1" }, credentials: "same-origin" };
+  // Every change carries a body, so it always has a Content-Length: without one, the Cloudflare
+  // tunnel forwards the request chunked, and the server refuses chunked requests (411).
+  if (body === undefined && method !== "GET") body = {};
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
