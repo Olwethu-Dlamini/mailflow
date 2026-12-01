@@ -5,7 +5,7 @@
 const VIEWS = [
   ["reply", "Needs reply", "reply"],
   ["mine", "Mine", "user"],
-  ["p1", "P1 · answer today", "flame"],
+  ["high", "High priority", "flame"],
   ["waiting", "Waiting on customer", "clock"],
   ["done", "Done", "check"],
   ["all", "Everything", "inbox"],
@@ -67,7 +67,7 @@ const ICONS = {
   logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "m16 17 5-5-5-5", "M21 12H9"],
   refresh: ["M3 12a9 9 0 0 1 15-6.7L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-15 6.7L3 16", "M8 16H3v5"],
   warning: ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z", "M12 9v4", "M12 17h.01"],
-  sparkles: ["M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z", "M19 17v4", "M17 19h4"],
+  list: ["M3 6h18", "M7 12h10", "M10 18h4"],
   arrowLeft: ["m12 19-7-7 7-7", "M19 12H5"],
   undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13"],
   info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 16v-4", "M12 8h.01"],
@@ -247,7 +247,7 @@ function show() {
 // (Done and Everything can be long, so they load when asked for).
 function loadOtherViews() {
   const s = state();
-  for (const view of ["reply", "p1", "waiting"]) {
+  for (const view of ["reply", "high", "waiting"]) {
     const key = listKey({ ...s, view });
     if (lists.has(key)) continue;
     const q = new URLSearchParams({ view, mailbox: s.mailbox, topic: s.topic, sender: s.sender });
@@ -291,7 +291,7 @@ function renderSidebar() {
   $("nav").replaceChildren(
     el("div", { class: "nav-group" },
       VIEWS.map(([key, label, iconName]) => navItem({
-        label, count: inbox.counts[key], active: inbox.view === key, hot: key === "p1", lead: icon(iconName),
+        label, count: inbox.counts[key], active: inbox.view === key, hot: key === "high", lead: icon(iconName),
         onclick: () => go({ view: key, id: "" }),
       }))),
     inbox.mailboxes.length ? el("div", { class: "nav-title", text: "Mailboxes" }) : null,
@@ -441,7 +441,7 @@ function shortTime(value, today, yesterday) {
 
 const EMPTY = {
   reply: ["All caught up", "Nothing needs a reply right now."],
-  p1: ["No P1s open", "Nothing urgent is waiting for you."],
+  high: ["Nothing urgent", "No High-priority email is waiting."],
   waiting: ["Nobody to wait for", "Emails you have answered show here until the sender writes back."],
   done: ["Nothing done yet", "Emails marked Done in the last 30 days show here."],
   all: ["No email yet", "Nothing arrived in the last 30 days."],
@@ -544,13 +544,13 @@ function renderList() {
         $("search").value = "";
         go({ mailbox: "", topic: "", sender: "", q: "", id: "" });
       }] })
-      : emptyState({ kind: ["reply", "p1"].includes(inbox.view) ? "good" : "", iconName: inbox.view === "reply" || inbox.view === "p1" ? "check" : "inbox", title, text }));
+      : emptyState({ kind: ["reply", "high"].includes(inbox.view) ? "good" : "", iconName: ["reply", "high"].includes(inbox.view) ? "check" : "inbox", title, text }));
     return;
   }
   // Worked out once per list, not once per row.
   rowContext = {
     selected: s.id,
-    mixed: ["all", "p1"].includes(inbox.view),
+    mixed: ["all", "high"].includes(inbox.view),
     hideBox: Boolean(s.mailbox),
     today: dayKey.format(new Date()),
     yesterday: dayKey.format(new Date(Date.now() - 86_400_000)),
@@ -740,7 +740,7 @@ function labelPicks(email) {
   const reply = email.needs_reply ? "yes" : "no";
   return [
     labelPick(`prio ${email.priority || ""}`, email.priority || "–", "Priority",
-      ["P1", "P2", "P3"].map((p) => [p, p]), email.priority, (value) => relabel(email.id, { priority: value })),
+      ["High", "Medium", "Low"].map((p) => [p, p]), email.priority, (value) => relabel(email.id, { priority: value })),
     labelPick(`chip topic ${TOPIC_CLASS[email.type] || ""}`, email.type || "No topic", "Topic",
       (inbox?.all_topics || []).map((t) => [t, t]), email.type, (value) => relabel(email.id, { type: value })),
     labelPick("chip", email.needs_reply ? "Needs a reply" : "No reply needed", "Needs a reply",
@@ -790,7 +790,7 @@ function emailView(email, { loading = false, draft = "", enter = false } = {}) {
         email.sender ? el("span", { class: "chip role", text: email.sender }) : null,
         el("span", { class: "boxname" }, el("span", { class: `dot ${colourOf(email.mailbox)}` }), email.mailbox || "")),
       el("section", { class: unsorted ? "ai unsorted" : "ai", "aria-label": "What the AI made of it" },
-        el("div", { class: "ai-label" }, icon(unsorted ? "warning" : "sparkles"), SORTED_BY[email.sorted_by] || SORTED_BY.ai),
+        el("div", { class: "ai-label" }, icon(unsorted ? "warning" : "list"), SORTED_BY[email.sorted_by] || SORTED_BY.ai),
         el("p", { class: "summary", text: email.summary || "" }),
         email.needs_reply && email.next_step
           ? el("div", { class: "next-step" }, icon("reply"), el("span", {}, el("b", { text: "Next step: " }), email.next_step))
@@ -861,14 +861,14 @@ function replyBox(email, draft) {
 const IN_VIEW = {
   reply: (item) => item.needs_reply && item.status === "open",
   mine: (item) => item.assignee === me?.id && item.status !== "done",
-  p1: (item) => item.priority === "P1" && item.status !== "done",
+  high: (item) => item.priority === "High" && item.status !== "done",
   waiting: (item) => item.status === "waiting",
   done: (item) => item.status === "done",
   all: () => true,
 };
-// And its order (queue.py build): the working views P1 to P3 then oldest first, Done and
+// And its order (queue.py build): the working views High to Low then oldest first, Done and
 // Everything newest first. received_at is ISO 8601 in one format, so text order is time order.
-const RANK = { P1: 0, P2: 1, P3: 2 };
+const RANK = { High: 0, Medium: 1, Low: 2 };
 function comesBefore(view, a, b) {
   if (view === "done" || view === "all") return a.received_at > b.received_at;
   const ra = RANK[a.priority] ?? 3;
