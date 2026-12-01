@@ -13,14 +13,18 @@ database (store.backup_workflow), so a bad change can be undone by hand.
 
 import asyncio
 import copy
+import logging
 import re
+import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 import httpx
 
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 PROCESS_NAME = "MailFlow · Process email"
 ERRORS_NAME = "MailFlow · Errors"
@@ -54,40 +58,126 @@ class IntegrationError(Exception):
 
 @dataclass(frozen=True)
 class Provider:
+    """One AI provider: its n8n chat model node, its n8n credential, and where its models are listed.
+
+    Model ids are the provider's own (as its API takes them); `node()` writes them the way the n8n
+    node keeps them (Gemini with "models/" in front; OpenAI and Anthropic as a resource locator)."""
+
     label: str
+    kind: str  # "local" (on the server), "cloud" (the provider's own models) or "router" (many companies' models)
+    blurb: str
     node_type: str
+    version: float  # the node's typeVersion; the newest one n8n 2.47 has whose model field is written as below
     credential_type: str
-    model: str  # the default model
-    models_url: str = ""  # "" for a provider without keys (Ollama on the server)
-    base_url: str = ""  # written into the credential, so the node never guesses it
+    recommended: tuple[str, ...]  # cheap, accurate enough to sort short emails; the first is the default
+    key_url: str = ""  # where an admin makes a key; "" for a provider without keys
+    check_url: str = ""  # asked to check a key (and, but for OpenRouter, to list its models); "" without keys
+    credential_extra: dict = field(default_factory=dict)  # written into the credential besides the key
+    model_field: str = "model"
+    model_prefix: str = ""  # what the node keeps in front of the provider's model id
+    locator: bool = False  # the node keeps the model as {"__rl": true, "mode": "id", "value": ...}
+    temperature: bool = True  # False where some current models refuse any temperature but their default
+    catalogue: str | None = None  # its models' id prefix in OpenRouter's list ("" for all); None: not there
+    aliases: dict = field(default_factory=dict)  # OpenRouter id (without the prefix) → the provider's own
+    dashes: bool = False  # the provider writes OpenRouter's "4.5" as "4-5"
+
+    @property
+    def model(self) -> str:
+        return self.recommended[0]
 
     def credential_data(self, key: str) -> dict:
-        data = {"apiKey": key}
-        if self.base_url:  # OpenAI and Anthropic credentials also name the address, and no extra header
-            data.update(url=self.base_url, header=False)
-        return data
+        return {"apiKey": key, **self.credential_extra}
+
+    def native_id(self, openrouter_id: str) -> str:
+        """The provider's own id of a model OpenRouter lists as `openrouter_id` (one with the prefix)."""
+        own = openrouter_id.removeprefix(self.catalogue or "")
+        own = self.aliases.get(own, own)
+        return own.replace(".", "-") if self.dashes else own
 
     def node(self, model: str, credential: dict) -> dict:
+        value = self.model_prefix + model.removeprefix(self.model_prefix)  # "models/gemini-…" typed whole stays whole
         return {
             "id": str(uuid.uuid4()),
             "name": MODEL_NODE,
             "type": self.node_type,
-            "typeVersion": 1,
-            "parameters": {"model": model, "options": {"temperature": 0}},
+            "typeVersion": self.version,
+            "parameters": {
+                self.model_field: {"__rl": True, "mode": "id", "value": value} if self.locator else value,
+                "options": {"temperature": 0} if self.temperature else {},
+            },
             "credentials": {self.credential_type: {"id": credential["id"], "name": credential["name"]}},
         }
 
+    def model_of(self, node: dict) -> str:
+        """The provider's model id in one of its nodes, as a plain value or a resource locator
+        (whichever the node's version keeps; a node made by hand in n8n may use either)."""
+        return _locator_value(node.get("parameters", {}).get(self.model_field, "")).removeprefix(self.model_prefix)
+
+
+def _locator_value(model) -> str:
+    return str(model.get("value", "") if isinstance(model, dict) else model)
+
 
 LANGCHAIN = "@n8n/n8n-nodes-langchain."
+# Node types, versions and model fields from n8n's source (packages/@n8n/nodes-langchain/nodes/llms,
+# tag n8n@2.47.7); credential fields from n8n's GET /api/v1/credentials/schema/{type}. In display order.
 PROVIDERS = {
-    "ollama": Provider("Mistral on your own server (Ollama)", LANGCHAIN + "lmChatOllama", "ollamaApi", "mistral:latest"),
-    "groq": Provider("Groq", LANGCHAIN + "lmChatGroq", "groqApi", "llama-3.3-70b-versatile", "https://api.groq.com/openai/v1/models"),
-    "openai": Provider(
-        "OpenAI", LANGCHAIN + "lmChatOpenAi", "openAiApi", "gpt-4o-mini", "https://api.openai.com/v1/models", "https://api.openai.com/v1"
+    "ollama": Provider(
+        "Mistral on your own server (Ollama)", "local", "Runs on your own server: no email leaves it.",
+        LANGCHAIN + "lmChatOllama", 1, "ollamaApi", ("mistral:latest",),
     ),
-    "mistral": Provider("Mistral (cloud)", LANGCHAIN + "lmChatMistralCloud", "mistralCloudApi", "mistral-small-latest", "https://api.mistral.ai/v1/models"),
+    "openrouter": Provider(
+        "OpenRouter", "router", "One key for hundreds of models from every major AI company.",
+        LANGCHAIN + "lmChatOpenRouter", 1, "openRouterApi",
+        ("openai/gpt-6-luna", "google/gemini-3.1-flash-lite", "deepseek/deepseek-v4.1-flash-1017"),
+        "https://openrouter.ai/settings/keys", "https://openrouter.ai/api/v1/key",
+        # Any model may be picked, and some (OpenAI's newest) refuse a temperature of 0.
+        temperature=False, catalogue="",
+    ),
+    "openai": Provider(
+        "OpenAI", "cloud", "The GPT models, from the makers of ChatGPT.",
+        LANGCHAIN + "lmChatOpenAi", 1.2, "openAiApi", ("gpt-6-luna",),
+        "https://platform.openai.com/api-keys", "https://api.openai.com/v1/models",
+        # The address, and no extra header, so the node never guesses them.
+        {"url": "https://api.openai.com/v1", "header": False},
+        locator=True, temperature=False, catalogue="openai/",
+    ),
     "anthropic": Provider(
-        "Anthropic", LANGCHAIN + "lmChatAnthropic", "anthropicApi", "claude-haiku-4-5", "https://api.anthropic.com/v1/models", "https://api.anthropic.com"
+        "Anthropic", "cloud", "The Claude models.",
+        LANGCHAIN + "lmChatAnthropic", 1.6, "anthropicApi", ("claude-haiku-5-5",),
+        "https://platform.claude.com/settings/keys", "https://api.anthropic.com/v1/models",
+        {"url": "https://api.anthropic.com", "header": False},
+        # The node itself drops the temperature for the models that refuse one.
+        locator=True, catalogue="anthropic/", dashes=True,
+    ),
+    "gemini": Provider(
+        "Google Gemini", "cloud", "Google's Gemini models.",
+        LANGCHAIN + "lmChatGoogleGemini", 1.2, "googlePalmApi", ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"),
+        "https://aistudio.google.com/apikey", "https://generativelanguage.googleapis.com/v1beta/models",
+        {"host": "https://generativelanguage.googleapis.com"},
+        model_field="modelName", model_prefix="models/", catalogue="google/",
+    ),
+    "mistral": Provider(
+        "Mistral (cloud)", "cloud", "Mistral's models, hosted in Europe.",
+        LANGCHAIN + "lmChatMistralCloud", 1, "mistralCloudApi", ("mistral-small-2603", "ministral-8b-2512"),
+        "https://console.mistral.ai/api-keys", "https://api.mistral.ai/v1/models", catalogue="mistralai/",
+    ),
+    "groq": Provider(
+        "Groq", "cloud", "Open models (Llama, gpt-oss), answered very fast.",
+        LANGCHAIN + "lmChatGroq", 1, "groqApi", ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"),
+        "https://console.groq.com/keys", "https://api.groq.com/openai/v1/models",
+    ),
+    "deepseek": Provider(
+        "DeepSeek", "cloud", "DeepSeek's models, at a very low price.",
+        LANGCHAIN + "lmChatDeepSeek", 1, "deepSeekApi", ("deepseek-flash",),
+        "https://platform.deepseek.com/api_keys", "https://api.deepseek.com/models",
+        # DeepSeek serves its current Flash model as "deepseek-flash", whatever its version.
+        catalogue="deepseek/", aliases={"deepseek-v4.1-flash-1017": "deepseek-flash"},
+    ),
+    "xai": Provider(
+        "xAI", "cloud", "The Grok models.",
+        LANGCHAIN + "lmChatXAiGrok", 1, "xAiApi", ("grok-4.3",),
+        "https://console.x.ai/team/default/api-keys", "https://api.x.ai/v1/models", catalogue="x-ai/",
     ),
 }
 CREDENTIAL_TYPES = (*(p.credential_type for p in PROVIDERS.values()), "telegramApi")
@@ -312,10 +402,11 @@ def current_model(workflow: dict) -> dict:
         return {"provider": "", "model": "", "credential": ""}
     provider = next((key for key, p in PROVIDERS.items() if p.node_type == node.get("type")), "other")
     credential = next(iter((node.get("credentials") or {}).values()), {})
-    model = node.get("parameters", {}).get("model", "")
-    if isinstance(model, dict):  # newer node versions keep the model as {"value": ...}
-        model = model.get("value", "")
-    return {"provider": provider, "model": str(model), "credential": credential.get("name", "")}
+    if provider in PROVIDERS:
+        model = PROVIDERS[provider].model_of(node)
+    else:  # a model node the app does not make: most keep the model in "model"
+        model = _locator_value(node.get("parameters", {}).get("model", ""))
+    return {"provider": provider, "model": model, "credential": credential.get("name", "")}
 
 
 def with_model(workflow: dict, provider: str, model: str, credential: dict) -> dict:
@@ -334,27 +425,146 @@ def with_model(workflow: dict, provider: str, model: str, credential: dict) -> d
     return changed
 
 
-async def check_ai_key(client: httpx.AsyncClient, provider: str, key: str) -> list[str]:
-    """Ask the provider which models the key may use; IntegrationError when the key is refused."""
-    spec = PROVIDERS[provider]
-    if not spec.models_url:
-        return []
+def _key_request(provider: str, key: str) -> tuple[dict, dict]:
+    """Headers and query for asking `provider` about a key; asked for one long page, as Anthropic
+    lists 20 models and Gemini 50 by default."""
     if provider == "anthropic":
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-    else:
-        headers = {"Authorization": f"Bearer {key}"}
+        return {"x-api-key": key, "anthropic-version": "2023-06-01"}, {"limit": 1000}
+    if provider == "gemini":
+        return {"x-goog-api-key": key}, {"pageSize": 1000}
+    return {"Authorization": f"Bearer {key}"}, {}
+
+
+def _model_ids(provider: str, answer) -> list[str]:
+    if provider == "gemini":  # {"models": [{"name": "models/…", "supportedGenerationMethods": […]}]}
+        return [
+            str(m["name"]).removeprefix("models/")
+            for m in answer.get("models", [])
+            if "name" in m and "generateContent" in m.get("supportedGenerationMethods", ["generateContent"])
+        ]
+    return [str(m["id"]) for m in answer.get("data", []) if "id" in m]
+
+
+async def check_ai_key(client: httpx.AsyncClient, provider: str, key: str) -> list[str] | None:
+    """Ask the provider whether it takes the key, and which models the key may use (None for
+    OpenRouter, whose key check lists none: its key reaches every model in the catalogue).
+    IntegrationError when the key is refused."""
+    spec = PROVIDERS[provider]
+    headers, params = _key_request(provider, key)
     try:
-        response = await client.get(spec.models_url, headers=headers)
+        response = await client.get(spec.check_url, headers=headers, params=params)
     except httpx.HTTPError as error:
         raise IntegrationError(f"{spec.label} could not be reached ({error.__class__.__name__}).") from error
-    if response.status_code in (401, 403):
+    # Gemini answers a key it does not know with 400 (API_KEY_INVALID), the others with 401 or 403.
+    if response.status_code in (401, 403) or (provider == "gemini" and response.status_code == 400):
         raise IntegrationError(f"{spec.label} refused this key.")
     if response.status_code >= 400:
         raise IntegrationError(f"{spec.label} answered {response.status_code}.")
+    if provider == "openrouter":
+        return None
     try:
-        return sorted(str(m["id"]) for m in response.json().get("data", []) if "id" in m)
+        return _model_ids(provider, response.json())
     except (ValueError, TypeError, AttributeError):
         return []
+
+
+OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"  # public: no key needed
+CATALOGUE_TTL = 6 * 3600.0  # seconds the catalogue is kept; prices and new models change slowly
+CATALOGUE_RETRY = 300.0  # after OpenRouter failed, seconds of recommended lists only, rather than a wait each time
+CATALOGUE_TIMEOUT = 10.0
+
+
+def _per_million(price) -> float | None:
+    """OpenRouter's USD per token as USD per 1M tokens; None when unknown (OpenRouter writes -1 for a
+    price that depends on the model it routes to)."""
+    try:
+        value = float(price)
+    except (TypeError, ValueError):
+        return None
+    return round(value * 1_000_000, 4) if value >= 0 else None
+
+
+def _catalogue_entry(item) -> dict | None:
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+        return None
+    pricing = item.get("pricing") or {}
+    context = item.get("context_length")
+    return {
+        "id": item["id"],
+        "name": str(item.get("name") or item["id"]),
+        "context": context if isinstance(context, int) else None,
+        "price_in": _per_million(pricing.get("prompt")),
+        "price_out": _per_million(pricing.get("completion")),
+    }
+
+
+class ModelCatalogue:
+    """OpenRouter's public list of models: a name, context and prices for most providers' models.
+    Read at most every CATALOGUE_TTL seconds and kept in memory; when OpenRouter cannot be read, the
+    last list read stays (or there is none)."""
+
+    def __init__(self, client: httpx.AsyncClient, clock=time.monotonic):
+        self._client = client
+        self._clock = clock
+        self._entries: list[dict] | None = None
+        self._next = float("-inf")  # when to read it again
+        self._lock = asyncio.Lock()  # the dialog asks for several providers at once: one read for all
+
+    async def entries(self) -> list[dict] | None:
+        async with self._lock:
+            if self._clock() < self._next:
+                return self._entries
+            fresh = await self._read()
+            if fresh is not None:
+                self._entries = fresh
+            self._next = self._clock() + (CATALOGUE_TTL if fresh is not None else CATALOGUE_RETRY)
+            return self._entries
+
+    async def _read(self) -> list[dict] | None:
+        try:
+            response = await self._client.get(OPENROUTER_MODELS, timeout=CATALOGUE_TIMEOUT)
+            response.raise_for_status()
+            return [entry for entry in map(_catalogue_entry, response.json()["data"]) if entry]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            log.warning("OpenRouter's model list could not be read (%s); showing the recommended models only", error)
+            return None
+
+
+def _bare(model: str) -> dict:
+    return {"id": model, "name": model, "context": None, "price_in": None, "price_out": None}
+
+
+def catalogue_models(provider: str, entries: list[dict] | None) -> list[dict]:
+    """The catalogue's models of one provider, under the provider's own ids, recommended ones first.
+    Without the catalogue (OpenRouter down, or a provider it does not list, like Groq): the
+    recommended ones only. None at all for the server's own models (Ollama)."""
+    spec = PROVIDERS[provider]
+    if spec.kind == "local":
+        return []
+    found: dict[str, dict] = {}
+    for entry in entries if spec.catalogue is not None and entries else []:
+        if not entry["id"].startswith(spec.catalogue):
+            continue
+        if spec.catalogue and ":" in entry["id"]:  # OpenRouter's own variants (":free", ":batch"), not the provider's
+            continue
+        own = spec.native_id(entry["id"])
+        found.setdefault(own, {**entry, "id": own})  # OpenRouter lists the newest first: it wins
+    for model in spec.recommended:
+        found.setdefault(model, _bare(model))
+    first = [{**found[m], "recommended": True} for m in spec.recommended]
+    return first + [{**e, "recommended": False} for m, e in found.items() if m not in spec.recommended]
+
+
+async def key_models(client: httpx.AsyncClient, catalogue: ModelCatalogue, provider: str, key: str) -> list[dict]:
+    """The models this key may use, named and priced from the catalogue where it knows them,
+    recommended ones first. IntegrationError when the key is refused."""
+    ids = await check_ai_key(client, provider, key)
+    known = {m["id"]: m for m in catalogue_models(provider, await catalogue.entries())}
+    if ids is None:  # OpenRouter: every model it lists
+        return list(known.values())
+    recommended = PROVIDERS[provider].recommended
+    ordered = sorted(set(ids), key=lambda m: (m not in recommended, recommended.index(m) if m in recommended else 0, m))
+    return [known.get(m) or {**_bare(m), "recommended": m in recommended} for m in ordered]
 
 
 # --- Telegram alerts ---------------------------------------------------------------------------------
@@ -394,7 +604,7 @@ async def check_telegram(client: httpx.AsyncClient, token: str, chat_id: str) ->
             raise IntegrationError("Telegram refused this bot token.")
         sent = await client.post(
             f"{TELEGRAM_API}/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": "MailFlow test alert: P1 emails and errors will arrive here."},
+            json={"chat_id": chat_id, "text": "MailFlow test alert: High-priority emails and errors will arrive here."},
         )
     except httpx.HTTPError as error:
         raise IntegrationError(f"Telegram could not be reached ({error.__class__.__name__}).") from error

@@ -345,11 +345,14 @@ def test_smtp_needs_the_secret_key(world, monkeypatch):
 # --- the AI model -----------------------------------------------------------------------------------
 
 
-def test_a_refused_ai_key_changes_nothing(world):
+@pytest.mark.parametrize("provider", ["openai", "gemini", "openrouter"])
+def test_a_refused_ai_key_changes_nothing(world, provider):
     client, n8n, *_ = world
     boss = client()
-    assert boss.post("/api/integrations/ai/check", json={"provider": "openai", "api_key": "wrong"}, headers=H).status_code == 400
-    response = boss.post("/api/integrations/ai", json={"provider": "openai", "model": "gpt-4o-mini", "api_key": "wrong"}, headers=H)
+    check = boss.post("/api/integrations/ai/check", json={"provider": provider, "api_key": "wrong"}, headers=H)
+    assert check.status_code == 400 and "refused this key" in check.json()["error"]  # Gemini says so with a 400
+    model = integrations.PROVIDERS[provider].model
+    response = boss.post("/api/integrations/ai", json={"provider": provider, "model": model, "api_key": "wrong"}, headers=H)
     assert response.status_code == 400 and "refused this key" in response.json()["error"]
     assert not [call for call in n8n.calls if call[0] != "GET"]
 
@@ -357,15 +360,16 @@ def test_a_refused_ai_key_changes_nothing(world):
 def test_switching_the_ai_to_a_cloud_provider_and_back(world):
     client, n8n, _, store = world
     boss = client()
-    assert boss.post("/api/integrations/ai/check", json={"provider": "openai", "api_key": GOOD_KEY}, headers=H).json() == {
-        "models": ["model-large", "model-small"]}
-    switched = boss.post("/api/integrations/ai", json={"provider": "openai", "model": "gpt-4o-mini", "api_key": GOOD_KEY}, headers=H)
+    assert boss.post("/api/integrations/ai/check", json={"provider": "openai", "api_key": GOOD_KEY}, headers=H).json() == {"models": [
+        {"id": "gpt-6-luna", "name": "OpenAI: GPT-6 Luna", "context": 1050000, "price_in": 0.1, "price_out": 0.5, "recommended": True},
+        {"id": "gpt-6.1-terra", "name": "OpenAI: GPT-6.1 Terra", "context": 1050000, "price_in": 1.0, "price_out": 5.0, "recommended": False},
+    ]}
+    switched = boss.post("/api/integrations/ai", json={"provider": "openai", "model": "gpt-6-luna", "api_key": GOOD_KEY}, headers=H)
     assert switched.status_code == 200, switched.text
     process = n8n.workflows[PROCESS_ID]
     models = [n for n in process["nodes"] if "lmChat" in n["type"]]
     assert len(models) == 1
     assert models[0]["type"] == "@n8n/n8n-nodes-langchain.lmChatOpenAi"
-    assert models[0]["parameters"]["model"] == "gpt-4o-mini"
     credential = n8n.credentials[models[0]["credentials"]["openAiApi"]["id"]]
     assert credential["data"] == {"apiKey": GOOD_KEY, "url": "https://api.openai.com/v1", "header": False}
     assert process["connections"] == {"AI model": {"ai_languageModel": [[{"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}}
@@ -376,6 +380,161 @@ def test_switching_the_ai_to_a_cloud_provider_and_back(world):
     back = boss.post("/api/integrations/ai", json={"provider": "ollama", "model": "mistral:latest", "credential_id": "cred-ollama"}, headers=H)
     assert back.json() == {"provider": "ollama", "model": "mistral:latest", "credential": "Ollama (local)"}
     assert boss.get("/api/integrations").json()["ai"]["provider"] == "ollama"
+
+
+LOCATOR = {"__rl": True, "mode": "id"}
+# provider → the node n8n 2.47.7 takes: type, typeVersion, model field and value, options, credential type
+NODES = {
+    "ollama": ("lmChatOllama", 1, "model", "mistral:latest", {"temperature": 0}, "ollamaApi"),
+    "openrouter": ("lmChatOpenRouter", 1, "model", "openai/gpt-6-luna", {}, "openRouterApi"),
+    "openai": ("lmChatOpenAi", 1.2, "model", {**LOCATOR, "value": "gpt-6-luna"}, {}, "openAiApi"),
+    "anthropic": ("lmChatAnthropic", 1.6, "model", {**LOCATOR, "value": "claude-haiku-5-5"}, {"temperature": 0}, "anthropicApi"),
+    "gemini": ("lmChatGoogleGemini", 1.2, "modelName", "models/gemini-3.1-flash-lite", {"temperature": 0}, "googlePalmApi"),
+    "mistral": ("lmChatMistralCloud", 1, "model", "mistral-small-2603", {"temperature": 0}, "mistralCloudApi"),
+    "groq": ("lmChatGroq", 1, "model", "openai/gpt-oss-120b", {"temperature": 0}, "groqApi"),
+    "deepseek": ("lmChatDeepSeek", 1, "model", "deepseek-flash", {"temperature": 0}, "deepSeekApi"),
+    "xai": ("lmChatXAiGrok", 1, "model", "grok-4.3", {"temperature": 0}, "xAiApi"),
+}
+
+
+def test_the_providers_come_in_the_order_the_page_shows_them(world):
+    client, *_ = world
+    providers = client().get("/api/integrations").json()["providers"]
+    assert list(providers) == list(NODES)
+    assert providers["gemini"] == {
+        "label": "Google Gemini", "model": "gemini-3.1-flash-lite", "needs_key": True, "credential_type": "googlePalmApi", "kind": "cloud",
+        "blurb": "Google's Gemini models.", "key_url": "https://aistudio.google.com/apikey",
+        "recommended": ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+    }
+    assert (providers["ollama"]["kind"], providers["ollama"]["needs_key"], providers["ollama"]["key_url"]) == ("local", False, "")
+    assert providers["openrouter"]["kind"] == "router"
+
+
+@pytest.mark.parametrize("provider", [p for p in NODES if p != "ollama"])
+def test_each_provider_gets_the_node_and_credential_n8n_takes(world, provider):
+    client, n8n, *_ = world
+    node_type, version, field, value, options, credential_type = NODES[provider]
+    model = integrations.PROVIDERS[provider].model
+    response = client().post("/api/integrations/ai", json={"provider": provider, "model": model, "api_key": GOOD_KEY}, headers=H)
+    assert response.status_code == 200, response.text  # the stand-in refuses a credential its schema does not take
+    assert response.json()["provider"] == provider and response.json()["model"] == model
+    node = next(n for n in n8n.workflows[PROCESS_ID]["nodes"] if n["name"] == "AI model")
+    assert (node["type"], node["typeVersion"]) == ("@n8n/n8n-nodes-langchain." + node_type, version)
+    assert node["parameters"] == {field: value, "options": options}
+    assert list(node["credentials"]) == [credential_type]
+    data = n8n.credentials[node["credentials"][credential_type]["id"]]["data"]
+    assert data["apiKey"] == GOOD_KEY
+    if provider == "gemini":
+        assert data["host"] == "https://generativelanguage.googleapis.com"
+
+
+@pytest.mark.parametrize("provider", list(NODES))
+def test_the_model_is_read_back_from_either_shape_n8n_keeps(provider):
+    _, _, field, value, _, _ = NODES[provider]
+    spec = integrations.PROVIDERS[provider]
+    model = value["value"] if isinstance(value, dict) else value.removeprefix("models/")
+    process = demo_n8n.FakeN8n().workflows[PROCESS_ID]
+    made = integrations.with_model(process, provider, model, {"id": "c1", "name": "Key"})
+    assert integrations.current_model(made) == {"provider": provider, "model": model, "credential": "Key"}
+    # A node set up by hand in n8n, with the model kept the other way ({"value": …} or a plain value).
+    node = next(n for n in made["nodes"] if n["name"] == "AI model")
+    stored = node["parameters"][field]
+    node["parameters"][field] = stored["value"] if isinstance(stored, dict) else {"__rl": True, "mode": "list", "value": stored}
+    assert integrations.current_model(made)["model"] == model
+    assert spec.model_of(node) == model
+
+
+def test_a_gemini_model_typed_with_its_prefix_is_not_prefixed_twice():
+    node = integrations.PROVIDERS["gemini"].node("models/gemini-3.5-flash-lite", {"id": "c1", "name": "Key"})
+    assert node["parameters"]["modelName"] == "models/gemini-3.5-flash-lite"
+
+
+def catalog(boss, provider: str) -> list[dict]:
+    response = boss.get(f"/api/integrations/ai/catalog?provider={provider}")
+    assert response.status_code == 200, response.text
+    return response.json()["models"]
+
+
+def test_the_catalogue_lists_each_providers_models_under_its_own_ids(world):
+    client, *_ = world
+    boss = client()
+    assert client("staff").get("/api/integrations/ai/catalog?provider=openai").status_code == 403
+    assert boss.get("/api/integrations/ai/catalog?provider=nope").status_code == 400
+    anthropic = catalog(boss, "anthropic")
+    assert anthropic == [  # OpenRouter's "claude-haiku-5.5" is Anthropic's "claude-haiku-5-5"; recommended first
+        {"id": "claude-haiku-5-5", "name": "Anthropic: Claude Haiku 5.5", "context": 1000000, "price_in": 0.1, "price_out": 0.5, "recommended": True},
+        {"id": "claude-sonnet-5-5", "name": "Anthropic: Claude Sonnet 5.5", "context": 1000000, "price_in": 2.0, "price_out": 10.0, "recommended": False},
+    ]
+    assert [m["id"] for m in catalog(boss, "openai")] == ["gpt-6-luna", "gpt-6.1-terra"]  # not OpenRouter's ":batch" variant
+    assert [(m["id"], m["recommended"]) for m in catalog(boss, "deepseek")] == [("deepseek-flash", True), ("deepseek-v4-pro", False)]
+    assert [m["id"] for m in catalog(boss, "gemini")] == ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
+    # OpenRouter: every model as it names them, its auto router without a fixed price.
+    every = {m["id"]: m for m in catalog(boss, "openrouter")}
+    assert len(every) == len(demo_n8n.CATALOGUE) and "openai/gpt-6-luna:batch" in every
+    assert [m["id"] for m in every.values() if m["recommended"]] == ["openai/gpt-6-luna", "google/gemini-3.1-flash-lite", "deepseek/deepseek-v4.1-flash-1017"]
+    assert (every["openrouter/auto"]["price_in"], every["openrouter/auto"]["price_out"]) == (None, None)
+    # Not in OpenRouter's list under a prefix of its own: its recommended models, unnamed and unpriced.
+    assert catalog(boss, "groq") == [
+        {"id": m, "name": m, "context": None, "price_in": None, "price_out": None, "recommended": True}
+        for m in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile")
+    ]
+    assert catalog(boss, "ollama") == []
+
+
+def test_without_openrouter_the_catalogue_is_the_recommended_models_and_keys_still_check(world, monkeypatch):
+    client, *_ = world
+    monkeypatch.setattr(demo_n8n, "CATALOGUE_UP", False)
+    boss = client()
+    assert catalog(boss, "mistral") == [
+        {"id": m, "name": m, "context": None, "price_in": None, "price_out": None, "recommended": True}
+        for m in ("mistral-small-2603", "ministral-8b-2512")
+    ]
+    checked = boss.post("/api/integrations/ai/check", json={"provider": "xai", "api_key": GOOD_KEY}, headers=H)
+    assert checked.status_code == 200
+    assert [(m["id"], m["name"], m["price_in"], m["recommended"]) for m in checked.json()["models"]] == [
+        ("grok-4.3", "grok-4.3", None, True), ("grok-4.7", "grok-4.7", None, False)]
+
+
+def test_a_checked_key_lists_its_own_models_named_from_the_catalogue(world):
+    client, *_ = world
+    boss = client()
+
+    def check(provider: str) -> list[dict]:
+        response = boss.post("/api/integrations/ai/check", json={"provider": provider, "api_key": GOOD_KEY}, headers=H)
+        assert response.status_code == 200, response.text
+        return response.json()["models"]
+
+    gemini = check("gemini")  # listed as "models/…"; the embedding model cannot sort emails
+    assert [(m["id"], m["name"], m["price_out"]) for m in gemini] == [
+        ("gemini-3.1-flash-lite", "Google: Gemini 3.1 Flash Lite", 1.5), ("gemini-3.5-flash-lite", "Google: Gemini 3.5 Flash Lite", 2.5)]
+    # Groq's own list, recommended first in their order; not in the catalogue, so named by id.
+    assert [(m["id"], m["name"], m["recommended"]) for m in check("groq")] == [
+        ("openai/gpt-oss-120b", "openai/gpt-oss-120b", True), ("llama-3.3-70b-versatile", "llama-3.3-70b-versatile", True)]
+    assert [m["id"] for m in check("deepseek")] == ["deepseek-flash", "deepseek-v4-pro"]
+    assert check("deepseek")[0]["context"] == 1048576
+    assert len(check("openrouter")) == len(demo_n8n.CATALOGUE)  # its key reaches every model it lists
+    assert boss.post("/api/integrations/ai/check", json={"provider": "ollama", "api_key": GOOD_KEY}, headers=H).status_code == 400
+
+
+async def test_the_catalogue_is_read_once_per_six_hours_and_kept_when_openrouter_fails(monkeypatch):
+    reads = []
+
+    def openrouter(request: httpx.Request) -> httpx.Response:
+        reads.append(request.url.path)
+        return demo_n8n.fake_outside(request)
+
+    now = [1000.0]
+    catalogue = integrations.ModelCatalogue(httpx.AsyncClient(transport=httpx.MockTransport(openrouter)), clock=lambda: now[0])
+    first = await catalogue.entries()
+    assert len(first) == len(demo_n8n.CATALOGUE)
+    now[0] += 5 * 3600
+    assert await catalogue.entries() == first and len(reads) == 1
+    now[0] += 2 * 3600
+    monkeypatch.setattr(demo_n8n, "CATALOGUE_UP", False)
+    assert await catalogue.entries() == first  # the last list read stays
+    assert len(reads) == 2
+    now[0] += 60
+    assert await catalogue.entries() == first and len(reads) == 2  # not asked again at once after a failure
 
 
 def test_an_ai_change_n8n_refuses_removes_the_new_key(world):

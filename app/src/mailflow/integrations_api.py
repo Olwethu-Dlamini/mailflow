@@ -131,6 +131,7 @@ def add_routes(
     reply_mailboxes: list[str],
 ) -> None:
     """Add the /api/integrations routes; `reply_mailboxes` are those n8n's Reply workflow answers."""
+    catalogue = ig.ModelCatalogue(outside)
 
     async def _collectors() -> tuple[dict, dict[str, dict], list[dict]]:
         """Process email, the collectors by mailbox, and every workflow."""
@@ -184,7 +185,16 @@ def add_routes(
         result = {
             "secret_key": vault.ready,
             "providers": {
-                key: {"label": p.label, "model": p.model, "needs_key": bool(p.models_url), "credential_type": p.credential_type}
+                key: {
+                    "label": p.label,
+                    "model": p.model,
+                    "needs_key": bool(p.check_url),
+                    "credential_type": p.credential_type,
+                    "kind": p.kind,
+                    "blurb": p.blurb,
+                    "key_url": p.key_url,
+                    "recommended": list(p.recommended),
+                }
                 for key, p in ig.PROVIDERS.items()
             },
             "mailboxes": [],
@@ -401,11 +411,19 @@ def add_routes(
         except IntegrationError as error:
             log.warning("a new n8n credential may be left unused (%s): %s", credential_id, error)
 
+    @app.get("/api/integrations/ai/catalog", dependencies=[Depends(admin_user)])
+    async def ai_catalog(provider: str):
+        """A provider's models with names and prices from OpenRouter's list (its recommended ones
+        only while OpenRouter cannot be read); none for the server's own (Ollama)."""
+        if provider not in ig.PROVIDERS:
+            raise IntegrationError("Unknown provider.")
+        return {"models": ig.catalogue_models(provider, await catalogue.entries())}
+
     @app.post("/api/integrations/ai/check")
     async def check_ai(body: AiKey, admin: User = Depends(admin_user)):
-        if body.provider not in ig.PROVIDERS or not ig.PROVIDERS[body.provider].models_url:
+        if body.provider not in ig.PROVIDERS or not ig.PROVIDERS[body.provider].check_url:
             raise IntegrationError("Choose a provider that takes a key.")
-        return {"models": (await ig.check_ai_key(outside, body.provider, body.api_key.strip()))[:300]}
+        return {"models": (await ig.key_models(outside, catalogue, body.provider, body.api_key.strip()))[:1000]}
 
     @app.post("/api/integrations/ai")
     async def set_ai(body: AiChoice, admin: User = Depends(admin_user)):
@@ -416,7 +434,7 @@ def add_routes(
         if not MODEL.fullmatch(model):
             raise IntegrationError("Enter the model's name, like " + spec.model + ".")
         key = _plain(body.api_key.strip(), "key")
-        if not body.credential_id and not (key and spec.models_url):
+        if not body.credential_id and not (key and spec.check_url):
             raise IntegrationError("Choose a saved key, or enter a new one.")
         if key and not body.credential_id:
             await ig.check_ai_key(outside, body.provider, key)
@@ -592,9 +610,9 @@ def add_routes(
         alerts = ig.current_alerts([process, *([errors] if errors else [])])
         bots = {c["name"] for c in credentials if c["type"] == "telegramApi"}
         if alerts["chat_id"] and alerts["credential"] in bots:
-            add("Alerts", "ok", "Telegram alerts", f"New P1 emails and failures go to chat {alerts['chat_id']}.")
+            add("Alerts", "ok", "Telegram alerts", f"New High-priority emails and failures go to chat {alerts['chat_id']}.")
         else:
-            add("Alerts", "warn", "Telegram alerts", "Not set up: nobody hears about a new P1 email or a failure.", "alerts")
+            add("Alerts", "warn", "Telegram alerts", "Not set up: nobody hears about a new High-priority email or a failure.", "alerts")
         if not errors:
             add("Alerts", "warn", "Failures", f"'{ig.ERRORS_NAME}' is not in n8n: a failing workflow goes unnoticed.")
         cleanup = named.get(ig.CLEANUP_NAME)

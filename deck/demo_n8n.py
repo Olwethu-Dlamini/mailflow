@@ -19,17 +19,64 @@ import httpx
 GOOD_KEY = "demo-key"
 GOOD_PASSWORD = "demo-password"
 GOOD_TOKEN = "123456789:demo-token-demo-token-demo-token-0000"
+CATALOGUE_UP = True  # False: OpenRouter's model list answers 503
 WORKFLOW_FIELDS = {"name", "nodes", "connections", "settings"}
+# Every AI credential may also name the domains it is allowed to call.
+DOMAINS = {"allowedDomains", "allowedHttpRequestDomains"}
 # credential type → (required fields, allowed fields), from GET /api/v1/credentials/schema/{type}
 SCHEMAS = {
     "imap": (set(), {"user", "password", "host", "port", "secure", "allowUnauthorizedCerts"}),
     "telegramApi": ({"accessToken"}, {"accessToken", "baseUrl"}),
-    "ollamaApi": (set(), {"baseUrl", "apiKey"}),
-    "groqApi": ({"apiKey"}, {"apiKey"}),
-    "mistralCloudApi": ({"apiKey"}, {"apiKey"}),
-    "openAiApi": ({"apiKey"}, {"apiKey", "organizationId", "url", "header", "headerName", "headerValue"}),
-    "anthropicApi": ({"apiKey"}, {"apiKey", "url", "header", "headerName", "headerValue"}),
+    "ollamaApi": (set(), {"baseUrl", "apiKey"} | DOMAINS),
+    "openRouterApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
+    "openAiApi": ({"apiKey"}, {"apiKey", "organizationId", "url", "header", "headerName", "headerValue"} | DOMAINS),
+    "anthropicApi": ({"apiKey"}, {"apiKey", "url", "header", "headerName", "headerValue"} | DOMAINS),
+    "googlePalmApi": ({"apiKey"}, {"apiKey", "host"} | DOMAINS),
+    "mistralCloudApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
+    "groqApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
+    "deepSeekApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
+    "xAiApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
 }
+# Each provider's own model list for GOOD_KEY (Gemini's is answered in its own shape).
+PROVIDER_MODELS = {
+    "api.openai.com": ["gpt-6-luna", "gpt-6.1-terra"],
+    "api.anthropic.com": ["claude-haiku-5-5", "claude-sonnet-5-5"],
+    "api.mistral.ai": ["mistral-small-2603", "ministral-8b-2512"],
+    "api.groq.com": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"],
+    "api.deepseek.com": ["deepseek-flash", "deepseek-v4-pro"],
+    "api.x.ai": ["grok-4.3", "grok-4.7"],
+}
+GEMINI_MODELS = [
+    {"name": "models/gemini-3.1-flash-lite", "displayName": "Gemini 3.1 Flash-Lite", "supportedGenerationMethods": ["generateContent", "countTokens"]},
+    {"name": "models/gemini-3.5-flash-lite", "displayName": "Gemini 3.5 Flash-Lite", "supportedGenerationMethods": ["generateContent", "countTokens"]},
+    {"name": "models/gemini-embedding-2", "displayName": "Gemini Embedding 2", "supportedGenerationMethods": ["embedContent"]},
+]
+
+
+def _listed(model_id: str, name: str, context: int, price_in: str, price_out: str) -> dict:
+    """One entry of OpenRouter's /api/v1/models, as far as the app reads it (prices in USD per token)."""
+    return {"id": model_id, "name": name, "context_length": context, "pricing": {"prompt": price_in, "completion": price_out},
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}}
+
+
+# OpenRouter's public catalogue, newest first like the real one: a few made-up-but-plausible entries.
+CATALOGUE = [
+    _listed("openai/gpt-6.1-terra", "OpenAI: GPT-6.1 Terra", 1050000, "0.000001", "0.000005"),
+    _listed("x-ai/grok-4.7", "xAI: Grok 4.7", 500000, "0.000002", "0.000006"),
+    _listed("deepseek/deepseek-v4.1-flash-1017", "DeepSeek: DeepSeek V4.1 Flash 1017", 1048576, "0.00000002", "0.0000002"),
+    _listed("anthropic/claude-haiku-5.5", "Anthropic: Claude Haiku 5.5", 1000000, "0.0000001", "0.0000005"),
+    _listed("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", 1000000, "0.000002", "0.00001"),
+    _listed("openai/gpt-6-luna", "OpenAI: GPT-6 Luna", 1050000, "0.0000001", "0.0000005"),
+    _listed("openai/gpt-6-luna:batch", "OpenAI: GPT-6 Luna (batch)", 1050000, "0.00000005", "0.00000025"),
+    _listed("deepseek/deepseek-v4-pro", "DeepSeek: DeepSeek V4 Pro", 1048576, "0.00000083", "0.00000154"),
+    _listed("google/gemini-3.5-flash-lite", "Google: Gemini 3.5 Flash Lite", 1048576, "0.0000003", "0.0000025"),
+    _listed("x-ai/grok-4.3", "xAI: Grok 4.3", 1000000, "0.00000125", "0.0000025"),
+    _listed("google/gemini-3.1-flash-lite", "Google: Gemini 3.1 Flash Lite", 1048576, "0.00000025", "0.0000015"),
+    _listed("mistralai/mistral-small-2603", "Mistral: Mistral Small 4", 262144, "0.00000015", "0.0000006"),
+    _listed("mistralai/ministral-8b-2512", "Mistral: Ministral 3 8B", 262144, "0.00000015", "0.00000015"),
+    _listed("meta-llama/llama-3.3-70b-instruct", "Meta: Llama 3.3 70B Instruct", 131072, "0.00000059", "0.00000079"),
+    _listed("openrouter/auto", "Auto Router", 2000000, "-1", "-1"),
+]
 PROCESS_ID, ERRORS_ID = "proc0000000000001", "errs0000000000001"
 
 
@@ -169,7 +216,7 @@ class FakeN8n:
 
 
 def fake_outside(request: httpx.Request) -> httpx.Response:
-    """AI providers' model lists and the Telegram Bot API."""
+    """The AI providers (key checks and model lists), OpenRouter's catalogue and the Telegram Bot API."""
     host, path = request.url.host, request.url.path
     if host == "api.telegram.org":
         if f"/bot{GOOD_TOKEN}/" not in path:
@@ -177,10 +224,24 @@ def fake_outside(request: httpx.Request) -> httpx.Response:
         if path.endswith("/getMe"):
             return httpx.Response(200, json={"ok": True, "result": {"username": "mailflow_demo_bot"}})
         return httpx.Response(200, json={"ok": True})
-    key = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ")
+    if host == "openrouter.ai" and path == "/api/v1/models":  # public, no key
+        if not CATALOGUE_UP:
+            return httpx.Response(503, json={"error": {"code": 503, "message": "Service unavailable"}})
+        return httpx.Response(200, json={"data": copy.deepcopy(CATALOGUE)})
+    key = (request.headers.get("x-api-key") or request.headers.get("x-goog-api-key") or request.url.params.get("key")
+           or request.headers.get("authorization", "").removeprefix("Bearer "))
+    if host == "generativelanguage.googleapis.com":
+        if key != GOOD_KEY:  # Gemini answers an unknown key with 400, not 401
+            return httpx.Response(400, json={"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                                                       "status": "INVALID_ARGUMENT"}})
+        return httpx.Response(200, json={"models": copy.deepcopy(GEMINI_MODELS)})
     if key != GOOD_KEY:
         return httpx.Response(401, json={"error": "invalid key"})
-    return httpx.Response(200, json={"data": [{"id": "model-small"}, {"id": "model-large"}]})
+    if host == "openrouter.ai" and path == "/api/v1/key":
+        return httpx.Response(200, json={"data": {"label": "sk-or-v1-dem...key", "usage": 0, "limit": None, "is_free_tier": False}})
+    if host not in PROVIDER_MODELS:
+        return httpx.Response(404, json={"error": "not found"})
+    return httpx.Response(200, json={"data": [{"id": model, "object": "model"} for model in PROVIDER_MODELS[host]]})
 
 
 class FakeImap:
