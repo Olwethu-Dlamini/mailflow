@@ -1,25 +1,50 @@
 # MailFlow
 
-All mailboxes in one place, each email sorted for a hackathon organiser (**topic**, **sender**,
-**priority**, whether it **needs a reply** and the **next step**), worked by the team on one web page,
-`https://mailflow.22112002.xyz`, each with their own login. **n8n** is the engine (collects, sorts
-with the AI on the company's own server, sends replies); the page is a small web app in [`app/`](app/).
+A shared inbox for teams that answer email together. MailFlow collects every team mailbox into one
+queue, has an AI sort each email (**topic**, **sender**, **High / Medium / Low** priority, whether it
+**needs a reply** and the **next step**), and lets the team take, answer and close emails without
+answering twice. **n8n** is the engine (collects, sorts, sends replies); the page is a small web app
+in [`app/`](app/). The AI can run on your own server, so mail never has to leave it.
+
+MailFlow is open source under the [GNU AGPL-3.0](LICENSE). Run it yourself for free, or have it run
+for you.
 
 ![How MailFlow fits together](docs/images/architecture.png)
 
-| Start here | What it is |
+## See it
+
+| | |
 |---|---|
-| [docs/AS-BUILT.md](docs/AS-BUILT.md) | What is running now: the as-built overview and a drawing of every live n8n workflow |
-| [docs/SYSTEM-DESIGN.md](docs/SYSTEM-DESIGN.md) | How it works, the data, the AI (with measured speeds), security, rollout, decisions |
-| [docs/WHAT-I-NEED.md](docs/WHAT-I-NEED.md) | Decisions and logins to collect before and during the build |
-| [docs/lessons/](docs/lessons/) | Step-by-step lessons for building it yourself in n8n, one working piece per lesson |
-| [app/](app/) | The MailFlow web app: logins, the queue, replies; how to run and deploy it |
-| [deck/MailFlow-Client.pdf](deck/MailFlow-Client.pdf) | Client deck (12 slides): MailFlow for hackathon organisers, with screens of the real app |
-| [deck/MailFlow-Technical.pdf](deck/MailFlow-Technical.pdf) | Technical deck (16 slides): every part, the three journeys, the AI, security, running it, what breaks |
+| [deck/MailFlow-tour.mp4](deck/MailFlow-tour.mp4) | The full tour with chapters: the queue, taking and answering, Settings, the team |
+| [deck/MailFlow-teaser.mp4](deck/MailFlow-teaser.mp4) | One minute |
+| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), [PDF](deck/MailFlow-walkthrough.pdf) | Step by step, for the team and for admins |
 
-Both decks are built by `deck/build.sh` (PPTX and PDF). Their screens come from the real app showing
-made-up hackathon emails (`deck/demo_server.py`), never real mail.
+The screens show made-up emails (`deck/demo_server.py`), never real mail.
 
-**This repo is public.** It holds the design, lessons, pictures, deck and the web app's code. Never
-commit mailbox addresses, passwords, API keys, `.env` files, email content or workflow exports here;
-exports go in the private `n8n-chatbot` repo, secrets only in `/opt/mailflow/app/.env` on `ai`.
+## Run it
+
+| | |
+|---|---|
+| **Yourself** | One copy per organisation: n8n plus the app on a server you control. [app/README.md](app/README.md#install-for-a-new-customer) has the steps |
+| **Hosted** | Ask the address on the [privacy page](https://mailflow.22112002.xyz/privacy) |
+
+## Read more
+
+| | |
+|---|---|
+| [docs/SYSTEM-DESIGN.md](docs/SYSTEM-DESIGN.md) | How it works: the modules, the data, the AI, security, decisions |
+| [docs/AS-BUILT.md](docs/AS-BUILT.md) | What runs on the owner's copy, with a drawing of every n8n workflow |
+| [docs/DATA-PROTECTION.md](docs/DATA-PROTECTION.md) | What personal data MailFlow keeps, where, for how long, and who else receives it |
+| [app/README.md](app/README.md) | The web app: the page, Settings, security, running and deploying it |
+| [n8n/](n8n/) | The workflows, exported without credentials or ids, and how to import them |
+| [docs/lessons/](docs/lessons/) | Step-by-step lessons for building it yourself in n8n |
+| [deck/](deck/) | Client and technical decks (PDF), built by `deck/build.sh` |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as
+[SECURITY.md](SECURITY.md) describes, not in a public issue.
+
+**This repo is public.** Never commit mailbox addresses, passwords, API keys, `.env` files or email
+content. Workflow exports go through `tools/export_n8n.py`, which strips ids and credentials.
