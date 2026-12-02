@@ -484,6 +484,17 @@ dialog.narrow { max-width: min(560px, 94vw); }
 .wl-admins { margin-top: 32px !important; padding: 16px 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); scroll-margin-top: 80px; }
 .wl-admins b { color: var(--text); }
 .wl-section h2 { scroll-margin-top: 80px; }
+/* "Get MailFlow": self-hosted and hosted, side by side (only where hosting is offered) */
+.wl-plans { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; max-width: 900px; }
+.wl-plan { display: flex; flex-direction: column; gap: 14px; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.wl-plan h3 { margin: 0; }
+.wl-plan .btn { align-self: flex-start; margin-top: auto; }
+.wl-section .wl-price { color: var(--text); }
+.wl-price b { font-size: 34px; font-weight: 700; letter-spacing: -.03em; }
+.wl-price span { margin-left: 4px; color: var(--muted); font-size: 14px; }
+.wl-ticks { margin: 0 0 6px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 15px; }
+.wl-ticks li { padding-left: 22px; position: relative; }
+.wl-ticks li::before { content: ""; position: absolute; left: 2px; top: .45em; width: 10px; height: 6px; border-left: 2px solid var(--text); border-bottom: 2px solid var(--text); transform: rotate(-45deg); }
 .wl-footer { border-top: 1px solid var(--line); background: var(--bg); font-size: 14px; }
 .wl-footer a { color: var(--text); }
 .wl-foot-links { display: flex; gap: 20px; }
@@ -511,7 +522,7 @@ dialog.narrow { max-width: min(560px, 94vw); }
   .wl-section { padding: 56px 0; }
   .wl-queue-row { grid-template-columns: 70px minmax(0, 1fr) 44px; }
   .wl-queue-row .wl-topic { display: none; }
-  .wl-steps, .wl-grid { grid-template-columns: 1fr; }
+  .wl-steps, .wl-grid, .wl-plans { grid-template-columns: 1fr; }
   .wl-steps li, .wl-steps li + li { padding-left: 0; border-left: 0; }
 }
 

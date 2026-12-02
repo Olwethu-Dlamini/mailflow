@@ -144,6 +144,17 @@ def test_privacy_page_names_the_operator_and_contact_from_settings_escaped():
     assert "deleted, at the address above." in page
 
 
+def test_the_welcome_page_offers_hosting_only_where_a_price_and_contact_are_set(world):
+    client, _, _ = world
+    plain = client.get("/").text
+    assert "One calm queue." in plain and "Get MailFlow" not in plain and "{{" not in plain and "<!--offer" not in plain
+    settings = dataclasses.replace(SETTINGS, hosted_price="$15 <i>", contact_email="sales@example.com")
+    selling = TestClient(create_app(settings, FakeEngine(), Store(":memory:")), base_url=ORIGIN).get("/").text
+    assert '<a href="#wl-get">Get MailFlow</a>' in selling and "<b>$15 &lt;i&gt;</b>" in selling
+    assert 'href="mailto:sales@example.com?subject=MailFlow%20hosting"' in selling
+    assert "docs/SELF-HOSTING.md" in selling and "{{" not in selling
+
+
 def test_login_sets_an_httponly_strict_cookie_and_inbox_works(world):
     client, _, _ = world
     cookie = login(client).headers["set-cookie"]

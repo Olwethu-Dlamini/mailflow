@@ -141,6 +141,18 @@ def _privacy(page: str, settings: config.Settings) -> str:
     return re.sub(r"\{\{(\w+)\}\}", lambda slot: values[slot.group(1)], page)
 
 
+OFFER = re.compile(r"<!--offer-->(.*?)<!--/offer-->", re.S)
+
+
+def _welcome(page: str, settings: config.Settings) -> str:
+    """The welcome page; its "Get MailFlow" part (free self-hosting, and hosting at a price) only on a
+    copy that sells hosting: MAILFLOW_HOSTED_PRICE and MAILFLOW_CONTACT set. Elsewhere it is removed."""
+    if not (settings.hosted_price and settings.contact_email):
+        return OFFER.sub("", page)
+    values = {"price": html.escape(settings.hosted_price), "contact": html.escape(settings.contact_email)}
+    return re.sub(r"\{\{(\w+)\}\}", lambda slot: values[slot.group(1)], OFFER.sub(r"\1", page))
+
+
 def create_app(
     settings: config.Settings,
     engine: Engine,
@@ -273,6 +285,7 @@ def create_app(
 
     pages, version = _pages()
     pages["privacy.html"] = _privacy(pages["privacy.html"], settings)
+    pages["welcome.html"] = _welcome(pages["welcome.html"], settings)
     if google is not None:  # the sign-in page shows "Continue with Google" from the first paint
         pages["login.html"] = pages["login.html"].replace("data-google hidden", "data-google")
 

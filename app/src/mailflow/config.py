@@ -28,6 +28,9 @@ class Settings:
     # Who runs this copy and whom to ask, named on the public privacy page (/privacy)
     operator_name: str = ""
     contact_email: str = ""
+    # The price shown for hosting on the welcome page ("$15"); with contact_email set, the page offers
+    # self-hosting and hosting. Empty: no offer (most copies are a team's own).
+    hosted_price: str = ""
 
 
 def _need(name: str) -> str:
@@ -82,4 +85,5 @@ def from_env() -> Settings:
         time_zone=_time_zone(),
         operator_name=os.environ.get("MAILFLOW_OPERATOR", "").strip(),
         contact_email=os.environ.get("MAILFLOW_CONTACT", "").strip(),
+        hosted_price=os.environ.get("MAILFLOW_HOSTED_PRICE", "").strip(),
     )

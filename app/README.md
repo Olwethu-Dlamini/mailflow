@@ -398,6 +398,7 @@ next to an n8n that already runs (as on `ai`):
    | `N8N_REPLY_URL` | no | The reply webhook (default `N8N_URL/webhook/mailflow/reply`) |
    | `MAILFLOW_TIME_ZONE` | no | The zone the page shows times in (default `Africa/Mbabane`); an unknown name stops start-up |
    | `MAILFLOW_OPERATOR`, `MAILFLOW_CONTACT` | no | Who runs this copy and their email, shown on the public privacy page `/privacy` |
+   | `MAILFLOW_HOSTED_PRICE` | no | Only where hosting is sold: the price per person per month (`'$15'`); with `MAILFLOW_CONTACT`, the welcome page offers self-hosting and hosting |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google": both or neither |
