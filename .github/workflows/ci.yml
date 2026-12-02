@@ -1,0 +1,26 @@
+# Every push to main and every pull request: the app's tests (the browser ones in Playwright's
+# Chromium) and a syntax check of the install scripts.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --group dev
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest tests -q
+      - name: Install scripts parse
+        run: bash -n ../install/install.sh && bash -n ../install/update.sh

@@ -4,6 +4,10 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-03
+
+- **Releases**: each version is published as an image on GitHub's registry
+  (`ghcr.io/olwethu-dlamini/mailflow`) with its notes; tests run on every change.
 - **Open source** under the GNU AGPL-3.0, with a security policy (report privately) and a
   contributing guide.
 - **One-command install** (`install/install.sh`, [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md)):
@@ -12,6 +16,9 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
   `install/update.sh` backs up and moves to a new release.
 - A fresh install's health line says when no AI model is chosen yet; choosing one switches Process
   email on, and setting up alerts switches the Telegram nodes on.
+- **Get MailFlow** on the welcome page, only where hosting is sold (`MAILFLOW_HOSTED_PRICE` and
+  `MAILFLOW_CONTACT` set): free on your own server, with the install guide, or hosted at that price
+  per person per month.
 - **Privacy page** at `/privacy`, linked from the welcome and sign-in pages: what Google sign-in
   receives and keeps, the account, cookies, the email MailFlow handles and for how long, who else
   receives it, and whom to ask. Google's consent screen needs its address to publish. Who runs the
