@@ -1,0 +1,11 @@
+# HTTPS for MailFlow: Caddy gets and renews the certificate for MAILFLOW_DOMAIN by itself.
+# The app counts failed logins per visitor address; Caddy passes that address on in the header the
+# app reads from its trusted proxy (Cf-Connecting-IP), replacing whatever a visitor sent.
+# Behind Cloudflare's proxy, use {header.Cf-Connecting-IP} instead of {remote_host} and allow only
+# Cloudflare's addresses to reach this server.
+{$MAILFLOW_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy mailflow:8000 {
+		header_up Cf-Connecting-IP {remote_host}
+	}
+}

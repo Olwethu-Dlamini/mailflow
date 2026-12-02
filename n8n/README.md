@@ -16,6 +16,10 @@ credential (password, key, token) is ever exported.
 
 ## Setting up a new n8n (version 2.x)
 
+On a fresh server, `install/install.sh` does all of this through n8n's API
+([`tools/bootstrap_n8n.py`](../tools/bootstrap_n8n.py), see
+[docs/SELF-HOSTING.md](../docs/SELF-HOSTING.md)). By hand:
+
 1. **Data table.** In n8n, create a data table named `MailFlow emails` with the columns in
    `data-table.json`, in that order and with those types (`received_at` is a date, `needs_reply` a
    boolean, the rest strings). Note its id (in the address bar): it is `MAILFLOW_TABLE_ID` in the

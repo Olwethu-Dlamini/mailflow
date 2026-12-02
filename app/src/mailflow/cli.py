@@ -1,16 +1,19 @@
-"""Account commands for the server, e.g. the first admin:
+"""Commands for the server: accounts, e.g. the first admin, and the label set the AI starts with.
 
     docker compose exec mailflow mailflow user add --email you@example.com --name You --admin
+    docker compose exec mailflow mailflow labels set --preset support
 
 Passwords are typed at a prompt (twice), never given as an argument, so they stay out of the shell history.
 """
 
 import argparse
 import getpass
+import json
 import os
 import sys
+import time
 
-from . import auth
+from . import auth, sorting
 from .store import Store
 
 
@@ -38,9 +41,16 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("reset", "disable", "enable"):
         user.add_parser(action, help=f"{action} an account").add_argument("--email", required=True)
     user.add_parser("list", help="list accounts")
+    labels = groups.add_parser("labels", help="the labels the AI sorts with").add_subparsers(dest="action", required=True)
+    labels.add_parser("set", help="start from a label set (the installer runs it; n8n gets the same set)").add_argument(
+        "--preset", required=True, choices=sorted(sorting.PRESETS))
     args = parser.parse_args(argv)
 
     store = Store(os.environ.get("DB_PATH", "/data/mailflow.db"))
+    if args.group == "labels":
+        store.save_sorting(json.dumps(sorting.to_json(sorting.PRESETS[args.preset])), None, time.time())
+        print(f"Labels: {sorting.PRESET_NAMES[args.preset]}")
+        return 0
     if args.action == "list":
         for u in store.list_users():
             flags = ", ".join(f for f, on in (("admin", u.is_admin), ("disabled", not u.active)) if on)

@@ -374,7 +374,9 @@ example a copy of the n8n volume with n8n stopped, or `pg_dump` for Postgres.
 
 ## Install for a new customer
 
-One copy per customer: their own n8n, their own app, their own settings. The steps:
+One copy per customer: their own n8n, their own app, their own settings. On a fresh server the
+installer does all of it, n8n included: [docs/SELF-HOSTING.md](../docs/SELF-HOSTING.md). By hand,
+next to an n8n that already runs (as on `ai`):
 
 1. **n8n.** Import the MailFlow workflows from the repo's [`n8n/`](../n8n/) folder and set up
    their credentials, as [`n8n/README.md`](../n8n/README.md) describes. Note the id of the

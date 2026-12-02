@@ -13,7 +13,8 @@ not to be.
 ## In scope
 
 - The web app in `app/`: sign-in, sessions, Google sign-in, the queue, replies, Settings, the API.
-- The workflows in `n8n/` and the install and deploy scripts in `app/deploy/`.
+- The workflows in `n8n/`, the installer in `install/` and `tools/bootstrap_n8n.py`, and the
+  deploy scripts in `app/deploy/`.
 
 ## Out of scope
 

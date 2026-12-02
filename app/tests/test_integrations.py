@@ -588,6 +588,42 @@ def test_alerts_changed_in_one_workflow_only_say_so(world):
     assert node["credentials"]["telegramApi"]["id"] in n8n.credentials  # the bot Process email now uses stays
 
 
+def fresh_install(n8n):
+    """Process email as install/install.sh leaves it without Ollama: unpublished, the model without a
+    credential, the Telegram nodes switched off."""
+    process = n8n.workflows[PROCESS_ID]
+    process["active"] = False
+    for node in process["nodes"]:
+        if "lmChat" in node["type"]:
+            node.pop("credentials")
+    for workflow_id in (PROCESS_ID, ERRORS_ID):
+        for node in n8n.workflows[workflow_id]["nodes"]:
+            if node["type"] == "n8n-nodes-base.telegram":
+                node["disabled"] = True
+
+
+def test_alerts_switch_on_the_telegram_nodes_a_fresh_install_left_off(world):
+    client, n8n, *_ = world
+    fresh_install(n8n)
+    response = client().post("/api/integrations/alerts", json={"token": GOOD_TOKEN, "chat_id": "-1001234"}, headers=H)
+    assert response.status_code == 200, response.text
+    for workflow_id in (PROCESS_ID, ERRORS_ID):
+        node = next(n for n in n8n.workflows[workflow_id]["nodes"] if n["type"] == "n8n-nodes-base.telegram")
+        assert "disabled" not in node and node["parameters"]["chatId"] == "-1001234"
+
+
+def test_a_fresh_install_says_pick_an_ai_and_picking_one_publishes_process_email(world):
+    client, n8n, *_ = world
+    fresh_install(n8n)
+    boss = client()
+    ai = checks(boss, "AI")["AI model"]
+    assert ai["state"] == "fail" and ai["detail"].startswith("Not chosen yet") and ai["fix"] == "ai"
+    response = boss.post("/api/integrations/ai", json={"provider": "groq", "model": "llama-3.3-70b-versatile", "api_key": GOOD_KEY}, headers=H)
+    assert response.status_code == 200, response.text
+    assert n8n.workflows[PROCESS_ID]["active"]
+    assert checks(boss, "AI")["AI sorting"]["state"] == "ok"
+
+
 # --- the status check -------------------------------------------------------------------------------
 
 

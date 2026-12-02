@@ -1,0 +1,5 @@
+# Made by install.sh on the server: secrets and backups, never committed
+.env
+mailflow.env
+n8n-owner-password.txt
+backups/

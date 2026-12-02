@@ -580,12 +580,14 @@ def current_alerts(workflows: list[dict]) -> dict:
 
 
 def with_alerts(workflow: dict, chat_id: str, credential: dict) -> dict:
-    """A copy whose Telegram nodes send to `chat_id` with the bot in `credential`."""
+    """A copy whose Telegram nodes send to `chat_id` with the bot in `credential`, switched on (a fresh
+    install leaves them off until alerts are set up)."""
     changed = copy.deepcopy(workflow)
     for node in changed.get("nodes", []):
         if node.get("type") == TELEGRAM:
             node.setdefault("parameters", {})["chatId"] = chat_id
             node["credentials"] = {"telegramApi": {"id": credential["id"], "name": credential["name"]}}
+            node.pop("disabled", None)
     return changed
 
 

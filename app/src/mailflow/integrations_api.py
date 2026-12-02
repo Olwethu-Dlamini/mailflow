@@ -451,6 +451,8 @@ def add_routes(
             changed = ig.with_model(process, body.provider, model, credential)
             store.backup_workflow(process["id"], json.dumps(process), admin.id, clock())
             await n8n.update_workflow(changed)
+            if not process.get("active"):  # a fresh install: n8n publishes Process email only with a model
+                await n8n.set_active(process["id"], True)
         except IntegrationError:
             if made:
                 await _drop_if_unused(credential["id"], [process["id"]] if process else [])
@@ -619,6 +621,9 @@ def add_routes(
         model = ig.current_model(process)
         if not model["model"]:
             add("AI", "fail", "AI model", "No model is attached to 'Sort with AI' in Process email.", "ai")
+        elif not model["credential"] or not process.get("active"):
+            # A fresh install: n8n will not run Process email until its model has a key or a server.
+            add("AI", "fail", "AI model", "Not chosen yet: no email is sorted or saved until you pick an AI model.", "ai")
         else:
             label = ig.PROVIDERS[model["provider"]].label if model["provider"] in ig.PROVIDERS else model["provider"]
             sample = (rows or [])[:AI_SAMPLE]

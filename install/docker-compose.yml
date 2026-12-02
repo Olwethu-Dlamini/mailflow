@@ -1,0 +1,87 @@
+# MailFlow on one server: n8n (the engine), the MailFlow app and Caddy (HTTPS from Let's Encrypt).
+# Made and filled in by install.sh; docs/SELF-HOSTING.md explains every part.
+#   .env           settings for this file (domain, image, n8n's encryption key and owner)
+#   mailflow.env   the app's settings (app/.env.example lists them)
+# Only Caddy is reachable from outside (80 and 443). n8n's page is on 127.0.0.1:5678 of this server,
+# reached over an SSH tunnel; the app is reached only through Caddy.
+name: mailflow
+
+services:
+  n8n:
+    image: n8nio/n8n:2.47.7
+    restart: unless-stopped
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?run install.sh}
+      N8N_INSTANCE_OWNER_MANAGED_BY_ENV: "true"
+      N8N_INSTANCE_OWNER_EMAIL: ${N8N_OWNER_EMAIL:?run install.sh}
+      N8N_INSTANCE_OWNER_FIRST_NAME: MailFlow
+      N8N_INSTANCE_OWNER_LAST_NAME: Admin
+      N8N_INSTANCE_OWNER_PASSWORD_HASH: ${N8N_OWNER_PASSWORD_HASH:?run install.sh}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"  # its page is only opened over an SSH tunnel at http://localhost:5678
+      GENERIC_TIMEZONE: ${MAILFLOW_TIME_ZONE:-UTC}
+      TZ: ${MAILFLOW_TIME_ZONE:-UTC}
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - mailflow
+
+  mailflow:
+    image: ${MAILFLOW_IMAGE:-ghcr.io/olwethu-dlamini/mailflow:latest}
+    restart: unless-stopped
+    env_file: mailflow.env
+    depends_on:
+      - n8n
+    volumes:
+      - mailflow_data:/data
+    networks:
+      - mailflow
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 128
+    # The log names who changed which email (docs/DATA-PROTECTION.md): keep it small and short-lived.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      MAILFLOW_DOMAIN: ${MAILFLOW_DOMAIN:?run install.sh}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      mailflow:
+        # A fixed address: the app believes the visitor's address (for the login lockout) only from it
+        # (TRUSTED_PROXY in mailflow.env).
+        ipv4_address: ${CADDY_IP:-172.30.57.10}
+
+networks:
+  mailflow:
+    ipam:
+      config:
+        - subnet: ${MAILFLOW_SUBNET:-172.30.57.0/24}
+
+volumes:
+  n8n_data:
+  mailflow_data:
+  caddy_data:
+  caddy_config:

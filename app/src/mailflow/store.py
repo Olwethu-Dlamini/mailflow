@@ -333,7 +333,7 @@ class Store:
         rows = self._run("SELECT profile FROM sorting WHERE id = 1")
         return rows[0]["profile"] if rows else None
 
-    def save_sorting(self, profile_json: str, by: int, now: float) -> None:
+    def save_sorting(self, profile_json: str, by: int | None, now: float) -> None:
         self._run(
             "INSERT INTO sorting (id, profile, updated_by, updated_at) VALUES (1, ?, ?, ?)"
             " ON CONFLICT(id) DO UPDATE SET profile = excluded.profile, updated_by = excluded.updated_by,"

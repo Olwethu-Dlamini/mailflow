@@ -25,7 +25,7 @@ The screens show made-up emails (`deck/demo_server.py`), never real mail.
 
 | | |
 |---|---|
-| **Yourself** | One copy per organisation: n8n plus the app on a server you control. [app/README.md](app/README.md#install-for-a-new-customer) has the steps |
+| **Yourself** | One copy per organisation on a server you control, installed with one command: [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) |
 | **Hosted** | Ask the address on the [privacy page](https://mailflow.22112002.xyz/privacy) |
 
 ## Read more

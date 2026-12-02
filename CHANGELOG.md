@@ -6,6 +6,12 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 - **Open source** under the GNU AGPL-3.0, with a security policy (report privately) and a
   contributing guide.
+- **One-command install** (`install/install.sh`, [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md)):
+  n8n, the app and HTTPS (Caddy) on one server, with n8n set up through its API: the emails
+  table, the workflows with the chosen label set, the shared secret and the app's key.
+  `install/update.sh` backs up and moves to a new release.
+- A fresh install's health line says when no AI model is chosen yet; choosing one switches Process
+  email on, and setting up alerts switches the Telegram nodes on.
 - **Privacy page** at `/privacy`, linked from the welcome and sign-in pages: what Google sign-in
   receives and keeps, the account, cookies, the email MailFlow handles and for how long, who else
   receives it, and whom to ask. Google's consent screen needs its address to publish. Who runs the
