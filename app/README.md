@@ -110,6 +110,14 @@ workflow is changed, the app saves a copy of it (`n8n_backups`, the last 50).
   recommended models show. Ollama needs an Ollama credential in n8n first. **Use** swaps the model
   node in Process email; switch back here at any time. With a cloud provider, each email's sender,
   subject and first 4,000 characters go to that provider, and the page says so.
+- **Labels.** What the AI may call each email: the topics (each with a one-line rule), the senders,
+  when an email is High, Medium or Low, and what mail sorted without the AI gets (newsletters,
+  no-reply senders, platform addresses). Start from a set (Customer support, General office,
+  Hackathon) and edit it. **Save labels** keeps a copy of Process email, then rewrites its prompt,
+  answer form, *Rule tags* and the platform addresses in *Obvious mail?* (`PUT
+  /api/integrations/labels`, `sorting.py`). New emails are sorted with them; emails already sorted
+  keep theirs, and those labels stay in the queue's filters. A copy that never saved labels sorts
+  with the Hackathon set Process email ships with.
 - **Alerts.** The Telegram chat and bot for High-priority emails and errors (the Telegram nodes in
   Process email and Errors). A new bot token sends a test message first.
 - **Team.** Who can sign in: name, email, role (**Staff** work the queue; **Admin** also Settings

@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
-from . import auth, config, integrations_api, mailer, queue
+from . import auth, config, integrations_api, mailer, queue, sorting
 from .google import CALLBACK_PATH, GoogleLogin, GoogleRefused
 from .integrations import IntegrationError, N8nAdmin
 from .mailer import MailError, Smtp
@@ -408,13 +408,17 @@ def create_app(
 
     async def _inbox_json(view: str, mailbox: str, topic: str, sender: str, user: User) -> dict:
         rows = await engine.recent_rows()
-        result = queue.build(rows, view, mailbox, topic, sender, datetime.now(UTC), store.assignments(), user.id)
+        labels = sorting.current(store.sorting_json())
+        result = queue.build(
+            rows, view, mailbox, topic, sender, datetime.now(UTC), store.assignments(), user.id,
+            topics=labels.topic_names(), senders=labels.sender_names(),
+        )
         result["reply_mailboxes"] = _reply_labels()
         # An older list served while a fresh one is read: the page asks again in a moment.
         result["stale"] = engine.stale
         # Who can hold an email (names for the avatars in the list, and for an admin's choice).
         result["people"] = [{"id": u.id, "name": u.name} for u in store.list_users() if u.active]
-        result["all_topics"] = queue.TOPICS  # what a person may set when the AI got the topic wrong
+        result["all_topics"] = labels.topic_names()  # what a person may set when the AI got the topic wrong
         return result
 
     def _email_json(row: dict) -> dict:
@@ -522,7 +526,7 @@ def create_app(
 
     @app.post("/api/emails/{row_id}/labels")
     async def labels(row_id: RowId, body: Labels, user: User = Depends(current_user)):
-        if body.type is not None and body.type not in queue.TOPICS:
+        if body.type is not None and body.type not in sorting.current(store.sorting_json()).topic_names():
             raise ApiError(400, "Unknown topic.")
         if body.priority is not None and body.priority not in queue.PRIORITIES:
             raise ApiError(400, "Priority is High, Medium or Low.")

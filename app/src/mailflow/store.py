@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS n8n_backups (
     body TEXT NOT NULL,    -- the workflow as n8n returned it, before the app changed it
     by INTEGER REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS sorting (
+    id INTEGER PRIMARY KEY CHECK (id = 1),  -- one row: the labels the AI sorts with (sorting.py)
+    profile TEXT NOT NULL,                  -- JSON (sorting.to_json)
+    updated_by INTEGER REFERENCES users(id),
+    updated_at REAL NOT NULL
+);
 """
 NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on them go a month later
 # Added after the first release: an existing users table gets the column on start.
@@ -320,6 +326,20 @@ class Store:
     def backups(self, workflow_id: str) -> list[dict]:
         rows = self._run("SELECT at, body, by FROM n8n_backups WHERE workflow_id = ? ORDER BY id DESC", (workflow_id,))
         return [dict(row) for row in rows]
+
+    # the labels the AI sorts with (sorting.py); no row: the default preset
+
+    def sorting_json(self) -> str | None:
+        rows = self._run("SELECT profile FROM sorting WHERE id = 1")
+        return rows[0]["profile"] if rows else None
+
+    def save_sorting(self, profile_json: str, by: int, now: float) -> None:
+        self._run(
+            "INSERT INTO sorting (id, profile, updated_by, updated_at) VALUES (1, ?, ?, ?)"
+            " ON CONFLICT(id) DO UPDATE SET profile = excluded.profile, updated_by = excluded.updated_by,"
+            " updated_at = excluded.updated_at",
+            (profile_json, by, now),
+        )
 
     # Google sign-in in progress: one row per click on "Continue with Google", used once
 

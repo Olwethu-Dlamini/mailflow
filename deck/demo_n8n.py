@@ -12,6 +12,7 @@ import imaplib
 import itertools
 import json
 import smtplib
+from pathlib import Path
 from typing import ClassVar
 
 import httpx
@@ -78,6 +79,13 @@ CATALOGUE = [
     _listed("openrouter/auto", "Auto Router", 2000000, "-1", "-1"),
 ]
 PROCESS_ID, ERRORS_ID = "proc0000000000001", "errs0000000000001"
+# The nodes Settings → Labels rewrites, as the repo's Process email export has them.
+EXPORT = Path(__file__).resolve().parents[1] / "n8n" / "process-email.json"
+
+
+def _exported(*names: str) -> list[dict]:
+    nodes = {n["name"]: n for n in json.loads(EXPORT.read_text())["nodes"]}
+    return [copy.deepcopy(nodes[name]) for name in names]
 
 
 def _collector(workflow_id: str, label: str, credential: dict) -> dict:
@@ -125,8 +133,7 @@ class FakeN8n:
             PROCESS_ID: {
                 "id": PROCESS_ID, "name": "MailFlow · Process email", "active": True,
                 "settings": {"executionOrder": "v1", "errorWorkflow": ERRORS_ID},
-                "nodes": [{"name": "Sort with AI", "type": "@n8n/n8n-nodes-langchain.informationExtractor",
-                           "typeVersion": 1, "parameters": {}}, model, _telegram("Telegram alert")],
+                "nodes": [*_exported("Sort with AI"), model, *_exported("Rule tags", "Obvious mail?"), _telegram("Telegram alert")],
                 "connections": {"Ollama Chat Model": {"ai_languageModel": [[
                     {"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}},
             },

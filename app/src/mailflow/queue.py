@@ -1,17 +1,12 @@
 """The work queue: views, filters, sorting and the late rule (design §2.4).
 
-Same rules as the n8n Inbox page it replaced. TOPICS and SENDERS must equal the enums in
-MailFlow · Process email (the topic is stored in the `type` column).
+Same rules as the n8n Inbox page it replaced. The topics and senders come from the labels the AI
+sorts with (sorting.py); the topic is stored in the `type` column.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 
-TOPICS = [
-    "Registration", "Team", "Rules & judging", "Submission", "Sponsorship", "Mentor/Judge", "Volunteer",
-    "Logistics", "Prizes & payouts", "Media/press", "Withdrawal", "Code of conduct",
-    "Platform notification", "Marketing", "Other",
-]
-SENDERS = ["Participant", "Sponsor", "Mentor/Judge", "Volunteer", "Vendor/Venue", "Press", "Organiser", "Automated", "Other"]
 VIEWS = ["reply", "mine", "high", "waiting", "done", "all"]
 PRIORITIES = ("High", "Medium", "Low")
 LATE_AFTER_HOURS = {"High": 4, "Medium": 24}
@@ -88,9 +83,19 @@ def _counted(rows: list[dict], key: str, values: list[str]) -> list[list]:
     return [[value, sum(1 for r in rows if r.get(key) == value)] for value in values]
 
 
+def _listed(rows: list[dict], key: str, names: Sequence[str]) -> list[str]:
+    """The values rows carry, in the labels' order; then any the labels no longer have (renamed or
+    removed since those emails were sorted), newest first, so their emails can still be filtered."""
+    present = {r.get(key) for r in rows if r.get(key)}
+    known = [name for name in names if name in present]
+    extra = dict.fromkeys(r.get(key) for r in rows if r.get(key) and r.get(key) not in names)
+    return known + list(extra)
+
+
 def build(
     rows: list[dict], view: str, mailbox: str, topic: str, sender: str, now: datetime,
     assigned: dict[int, int] | None = None, me: int | None = None,
+    topics: Sequence[str] = (), senders: Sequence[str] = (),
 ) -> dict:
     """The list for one view and filters. `assigned` maps row id → user id; `me` is who is asking,
     for the Mine view (my emails that are not done)."""
@@ -115,7 +120,7 @@ def build(
         "counts": {name: sum(1 for r in rows if in_view[name](r)) for name in VIEWS},
         "total": len(rows),
         "mailboxes": _counted(rows, "mailbox", mailboxes),
-        "topics": _counted(rows, "type", [t for t in TOPICS if any(r.get("type") == t for r in rows)]),
-        "senders": _counted(rows, "sender", [s for s in SENDERS if any(r.get("sender") == s for r in rows)]),
+        "topics": _counted(rows, "type", _listed(rows, "type", topics)),
+        "senders": _counted(rows, "sender", _listed(rows, "sender", senders)),
         "items": [_item(r, stamp, assigned) for r in chosen],
     }

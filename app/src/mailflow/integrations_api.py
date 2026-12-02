@@ -1,4 +1,5 @@
-"""The Integrations API, for admins: mailboxes, replies over SMTP, the AI model and the Telegram alerts.
+"""The Integrations API, for admins: mailboxes, replies over SMTP, the AI model, the labels it sorts
+with and the Telegram alerts.
 
 Each route checks what it can before it changes anything in n8n (the IMAP or SMTP sign-in, the AI
 key, the bot can write to the chat) and removes what it already made when a later step fails.
@@ -17,7 +18,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from . import integrations as ig
-from . import mailer
+from . import mailer, sorting
 from .integrations import IntegrationError, N8nAdmin
 from .mailer import Smtp
 from .n8n import Engine, EngineDown
@@ -456,6 +457,29 @@ def add_routes(
             raise
         log.info("%s switched the AI to %s %s", admin.email, body.provider, model)
         return ig.current_model(changed)
+
+    # Labels: the topics, senders and priority rules the AI sorts with (sorting.py)
+
+    @app.get("/api/integrations/labels", dependencies=[Depends(admin_user)])
+    async def labels():
+        return {
+            "profile": sorting.to_json(sorting.current(store.sorting_json())),
+            "presets": {key: {"name": sorting.PRESET_NAMES[key], "profile": sorting.to_json(p)} for key, p in sorting.PRESETS.items()},
+        }
+
+    @app.put("/api/integrations/labels")
+    async def set_labels(body: dict, admin: User = Depends(admin_user)):
+        try:
+            profile = sorting.from_json(body)
+            process = await n8n.by_name(ig.PROCESS_NAME)
+            changed = sorting.with_profile(process, profile)
+        except sorting.ProfileError as error:
+            raise IntegrationError(str(error)) from None
+        store.backup_workflow(process["id"], json.dumps(process), admin.id, clock())
+        await n8n.update_workflow(changed)
+        store.save_sorting(json.dumps(sorting.to_json(profile)), admin.id, clock())
+        log.info("%s changed the labels (%d topics, %d senders)", admin.email, len(profile.topics), len(profile.senders))
+        return {"profile": sorting.to_json(profile)}
 
     # Telegram alerts
 

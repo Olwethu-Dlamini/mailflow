@@ -6,7 +6,7 @@
 // googleSignIn). Passwords and keys are sent once and never come back from the server.
 // Address: #settings/<section>, so a reload or Back keeps the place.
 
-const SECTIONS = [["mailboxes", "Mailboxes", "mail"], ["ai", "AI model", "cpu"], ["alerts", "Alerts", "bell"], ["team", "Team", "users"]];
+const SECTIONS = [["mailboxes", "Mailboxes", "mail"], ["ai", "AI model", "cpu"], ["labels", "Labels", "tag"], ["alerts", "Alerts", "bell"], ["team", "Team", "users"]];
 const MAILBOX_PRESETS = {
   gmail: {
     label: "Gmail or Google Workspace", short: "Gmail", imap: ["imap.gmail.com", 993], smtp: ["smtp.gmail.com", 465, "ssl"],
@@ -157,7 +157,7 @@ function settingsFrame(content) {
 function renderSettings() {
   if (!settingsOpen() || !settings) return;
   const scroll = $("settings").querySelector(".set-main")?.scrollTop || 0;
-  const body = { mailboxes: mailboxesSection, ai: aiSection, alerts: alertsSection, team: teamSection }[section]();
+  const body = { mailboxes: mailboxesSection, ai: aiSection, labels: labelsSection, alerts: alertsSection, team: teamSection }[section]();
   $("settings").replaceChildren(settingsFrame([
     settings.error ? el("p", { class: "note warn" }, icon("warning"), el("span", { text: settings.error })) : null,
     section === "team" ? null : el("div", { class: "health-slot" }, healthLine()),
@@ -681,6 +681,139 @@ function alertsSection() {
     el("div", { class: "set-current" }, el("span", { class: "muted", text: "Now" }),
       el("b", { text: now?.chat_id ? `chat ${now.chat_id}${now.credential ? ` with the bot “${now.credential}”` : ""}` : "no Telegram alerts set up" })),
     panelLess("Where alerts go", form),
+  ];
+}
+
+// --- labels: what the AI may call each email (sorting.py) ------------------------------------
+
+let labels = null; // {profile, presets} from the server, loaded when Labels is shown
+let draft = null; // the profile being edited; every keystroke lands here, so a redraw loses nothing
+let presetChoice = null; // the set picked under "Start from a set", kept across redraws
+
+async function loadLabels() {
+  try {
+    labels = await api("/api/integrations/labels");
+    draft = structuredClone(labels.profile);
+  } catch (error) {
+    toast(error.message, true);
+    labels = { profile: null, presets: {} };
+  }
+  renderSettings();
+}
+
+function bound(key, attrs = {}, owner = draft) {
+  const tag = attrs.rows ? "textarea" : "input";
+  return el(tag, {
+    name: key, autocomplete: "off", ...attrs, value: tag === "input" ? owner[key] : null, text: tag === "textarea" ? owner[key] : null,
+    oninput: (event) => { owner[key] = event.target.value; },
+  });
+}
+
+// Which of the "Mail sorted without the AI" choices name a topic or a sender.
+const NAME_REFS = { topics: ["notification_topic", "newsletter_topic"], senders: ["automatic_sender"] };
+
+// A renamed topic or sender stays chosen where it was chosen, and the choices list the new name.
+function renamed(kind, item, value) {
+  for (const key of NAME_REFS[kind]) if (draft[key] === item.name) draft[key] = value;
+  item.name = value;
+  for (const key of NAME_REFS[kind]) $("settings").querySelector(`select[name="${key}"]`)?.replaceWith(nameSelect(key, kind));
+}
+
+function labelRows(kind, rulePlaceholder) {
+  const list = draft[kind];
+  const move = (i, by) => { [list[i], list[i + by]] = [list[i + by], list[i]]; renderSettings(); };
+  return el("ol", { class: "label-list", "aria-label": kind === "topics" ? "Topics" : "Senders" }, list.map((item, i) =>
+    el("li", { class: "label-row" },
+      el("input", { name: "name", "aria-label": "Name", maxlength: "40", required: true, autocomplete: "off", value: item.name,
+        oninput: (event) => renamed(kind, item, event.target.value) }),
+      bound("rule", { "aria-label": "When to choose it", placeholder: rulePlaceholder, maxlength: "300" }, item),
+      el("span", { class: "label-actions" },
+        el("button", { type: "button", class: "icon-btn", "aria-label": "Move up", disabled: i === 0, onclick: () => move(i, -1) }, icon("chevronUp")),
+        el("button", { type: "button", class: "icon-btn", "aria-label": "Move down", disabled: i === list.length - 1, onclick: () => move(i, 1) }, icon("chevronDown")),
+        el("button", { type: "button", class: "icon-btn", "aria-label": `Remove ${item.name || "this one"}`, onclick: () => { list.splice(i, 1); renderSettings(); } }, icon("x"))))));
+}
+
+function addLabel(kind) {
+  draft[kind].splice(Math.max(draft[kind].length - 1, 0), 0, { name: "", rule: "" }); // before Other, which stays last
+  renderSettings();
+  const rows = $("settings").querySelectorAll(`.label-list[aria-label="${kind === "topics" ? "Topics" : "Senders"}"] input[name="name"]`);
+  rows[rows.length - 2]?.focus();
+}
+
+function nameSelect(key, kind) {
+  const names = draft[kind].map((item) => item.name).filter(Boolean);
+  const box = select(key, names.map((name) => [name, name]), draft[key]);
+  box.addEventListener("change", () => { draft[key] = box.value; });
+  if (!names.includes(draft[key])) box.prepend(el("option", { value: draft[key], text: `${draft[key]} (not in the list)`, selected: true }));
+  return box;
+}
+
+function labelsSection() {
+  const head = sectionHead("Labels", "What the AI may call each email, and when it is High, Medium or Low. New emails are sorted with these; emails already sorted keep their labels.");
+  if (!labels) {
+    loadLabels();
+    return [head, el("div", { class: "set-loading" }, el("span", { class: "spinner" }), "Loading labels…")];
+  }
+  if (!labels.profile) return [head];
+  const presets = Object.entries(labels.presets);
+  const preset = select("preset", presets.map(([key, p]) => [key, p.name]), presetChoice ?? presets[0]?.[0]);
+  preset.addEventListener("change", () => { presetChoice = preset.value; });
+  const use = el("button", { type: "button", class: "btn" }, "Use this set");
+  use.addEventListener("click", () => {
+    const chosen = labels.presets[preset.value];
+    if (chosen && confirm(`Replace the labels below with “${chosen.name}”? Nothing changes until you press Save.`)) {
+      draft = structuredClone(chosen.profile);
+      renderSettings();
+    }
+  });
+  const save = el("button", { type: "submit", class: "btn primary" }, "Save labels");
+  const undo = el("button", { type: "button", class: "btn ghost", onclick: () => { draft = structuredClone(labels.profile); renderSettings(); } }, "Undo changes");
+  const form = el("form", { class: "set-form labels-form", novalidate: true },
+    panelLess("Who the mail is for",
+      el("div", { class: "grid three" },
+        field("The mail arrives at", bound("who", { maxlength: "80" }), "“You sort emails that arrive at …”"),
+        field("Someone who answers", bound("person", { maxlength: "80" }), "“needs a reply when … must answer”"),
+        field("The team", bound("team", { maxlength: "80" }), "“what … should do next”"))),
+    panelLess("Topics",
+      el("p", { class: "muted small", text: "The AI picks exactly one. A short rule says when; keep Other last." }),
+      labelRows("topics", "When to choose it"),
+      el("button", { type: "button", class: "btn small", onclick: () => addLabel("topics") }, icon("plus"), "Add a topic"),
+      field("Extra rule for the AI (optional)", bound("topic_note", { rows: 2, maxlength: "300" }), "Say what is often mixed up, like “Most emails are NOT Registration.”")),
+    panelLess("Senders",
+      labelRows("senders", "Optional hint, like “not a customer yet”"),
+      el("button", { type: "button", class: "btn small", onclick: () => addLabel("senders") }, icon("plus"), "Add a sender")),
+    panelLess("Priority",
+      field("High: answer today, when…", bound("high", { rows: 2, maxlength: "300" })),
+      field("Medium: answer within a day, when…", bound("medium", { rows: 2, maxlength: "300" })),
+      field("Low: no rush, or no answer needed, when…", bound("low", { rows: 2, maxlength: "300" }))),
+    panelLess("Mail sorted without the AI",
+      el("p", { class: "muted small", text: "Newsletters, no-reply senders and the platforms below get these labels and Low, without asking the AI." }),
+      el("div", { class: "grid three" },
+        field("Notifications", nameSelect("notification_topic", "topics"), "From no-reply addresses and the platforms"),
+        field("Newsletters", nameSelect("newsletter_topic", "topics"), "Anything else with “unsubscribe”"),
+        field("Sender", nameSelect("automatic_sender", "senders"))),
+      field("Platforms", el("input", {
+        name: "platforms", autocomplete: "off", value: draft.platforms.join(", "), placeholder: "devpost.com, eventbrite.",
+        oninput: (event) => { draft.platforms = event.target.value.split(",").map((p) => p.trim()).filter(Boolean); },
+      }), "Parts of an address, separated by commas")),
+    errorLine(),
+    el("div", { class: "row-buttons" }, save, undo));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    attempt(form, save, "Saving…",
+      () => api("/api/integrations/labels", { method: "PUT", body: draft }),
+      (result) => {
+        labels.profile = result.profile;
+        draft = structuredClone(result.profile);
+        renderSettings();
+        toast("Labels saved. New emails are sorted with them; Process email was backed up first.");
+        backgroundRefresh(); // the queue's topic list follows; a failure shows on its sync line
+      });
+  });
+  return [
+    head,
+    panelLess("Start from a set", el("div", { class: "set-form preset-row" }, preset, use)),
+    form,
   ];
 }
 

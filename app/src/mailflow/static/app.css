@@ -576,6 +576,19 @@ body.settings-open .panes { display: none; }
 }
 .set-form input:focus, .set-form select:focus, .model-browser input:focus, dialog select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .set-form .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: start; }
+.set-form .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.set-form textarea { font: inherit; width: 100%; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--text); resize: vertical; line-height: 1.45; }
+.set-form textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Settings → Labels: one row per topic or sender */
+.label-list { margin: 0 0 12px; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; }
+.label-row { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 10px; }
+.label-row + .label-row { border-top: 1px solid var(--line); }
+.set-form .label-row input:not([type="checkbox"]) { height: 34px; }
+.label-actions { display: flex; gap: 2px; }
+.icon-btn:disabled { opacity: .35; cursor: default; background: none; }
+.labels-form .btn.small { margin-bottom: 14px; }
+.preset-row { display: flex; gap: 8px; align-items: center; }
+.preset-row select { max-width: 280px; }
 .set-form .row-buttons { margin-top: 6px; }
 .set-form .note { margin: 4px 0 14px; }
 .set-form a { color: var(--text); }
@@ -642,6 +655,8 @@ body.settings-open .panes { display: none; }
   .set-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .set-row-meta { display: none; }
   .set-row .row-actions { grid-column: 1 / -1; justify-content: flex-start; }
-  .tiles, .set-form .grid { grid-template-columns: 1fr; }
+  .tiles, .set-form .grid, .set-form .grid.three { grid-template-columns: 1fr; }
+  .label-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .label-row input[name="rule"] { grid-column: 1 / -1; grid-row: 2; }
   .set-section-head { flex-direction: column; gap: 12px; }
 }

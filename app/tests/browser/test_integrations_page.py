@@ -155,3 +155,45 @@ def test_add_a_person_and_disable_them(page):
     row.get_by_role("button", name="Disable").click()
     page.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('can no longer sign in')")
     assert "Disabled" in page.locator(".set-row", has_text="ayanda@mailflow.example").text_content()
+
+
+def topic_names(page):
+    return page.locator('.label-list[aria-label="Topics"] input[name="name"]').evaluate_all("(inputs) => inputs.map((x) => x.value)")
+
+
+def test_rename_add_and_remove_topics_and_the_email_picker_offers_them(page):
+    sign_in(page)
+    open_settings(page, "Labels")
+    page.wait_for_selector(".label-list")
+    names = page.locator('.label-list[aria-label="Topics"] input[name="name"]')
+    assert topic_names(page)[0] == "Registration" and topic_names(page)[-1] == "Other"
+    names.nth(topic_names(page).index("Sponsorship")).fill("Sponsors & partners")
+    page.get_by_role("button", name="Add a topic").click()
+    page.keyboard.type("Visa letters")  # the new row has the focus, just before Other
+    page.get_by_role("button", name="Remove Withdrawal").click()
+    names.nth(topic_names(page).index("Marketing")).fill("Promotions")  # chosen for newsletters: the choice follows
+    assert page.locator("select[name=newsletter_topic]").input_value() == "Promotions"
+    shown = topic_names(page)  # a redraw keeps what was typed
+    assert "Sponsors & partners" in shown and "Withdrawal" not in shown and shown[-2:] == ["Visa letters", "Other"]
+    page.get_by_role("button", name="Save labels").click()
+    page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Labels saved')")
+
+    page.reload()  # saved on the server, not just on the page
+    page.wait_for_selector(".label-list")
+    assert topic_names(page) == shown
+    page.keyboard.press("Escape")
+    page.locator(".item").first.click()
+    picker = page.locator(".detail select[aria-label='Topic']")
+    picker.wait_for(state="attached")
+    offered = picker.locator("option").all_text_contents()
+    assert "Visa letters" in offered and "Sponsors & partners" in offered and "Withdrawal" not in offered
+
+
+def test_labels_that_cannot_work_are_refused_on_the_page(page):
+    sign_in(page)
+    open_settings(page, "Labels")
+    page.wait_for_selector(".label-list")
+    page.get_by_role("button", name="Remove Other").first.click()
+    page.get_by_role("button", name="Save labels").click()
+    page.wait_for_selector(".labels-form .error:not([hidden])")
+    assert "Keep “Other” in the topics" in page.locator(".labels-form .error").text_content()

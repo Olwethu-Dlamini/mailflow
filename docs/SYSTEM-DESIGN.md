@@ -166,18 +166,17 @@ Partly. What is split cleanly, and what is not yet:
   that n8n has a chat-model node for is one entry; swapping the model is one node in Process email.
 - **The model is swappable.** Process email asks for six fields with a JSON Schema; any model
   attached to *Sort with AI* gives the same row.
+- **The labels are one profile.** The topics, senders, priority rules and the mail sorted without
+  the AI are one `Profile` in `sorting.py`, kept in the app's store and edited under Settings →
+  Labels (presets: Customer support, General office, Hackathon). Saving rewrites only the parts of
+  Process email that hold them (`with_profile`); the queue's filters and the topic menu read the
+  same profile, so the two can no longer disagree.
 
 **Not modular yet**
 
 - **One customer per install.** The app reads one n8n, one data table and one reply secret from
   `.env` (`config.py`); accounts are not grouped by company. A second customer gets their own n8n
   and their own app ([app/README.md](../app/README.md#install-for-a-new-customer)).
-- **The hackathon labels are written in twice.** The topics and senders are hard-coded in
-  `queue.py` (`TOPICS`, `SENDERS`) and in Process email's prompt and schema
-  (`n8n/process-email.json`). Changing the scheme means changing both by hand; there is no setting
-  for it.
-- **The AI prompt lives in n8n.** The topic, sender and priority rules are the *System Prompt
-  Template* of *Sort with AI*. The app can swap the model but not edit the prompt.
 - **Gmail replies are tied to one label.** `REPLY_MAILBOXES = ["gmail"]` in `web.py`, and the Reply
   workflow's *Can reply?* checks `mailbox` equals `gmail`. Other mailboxes reply over SMTP.
 - **Collectors made from Settings are IMAP only.** Gmail OAuth or Microsoft Graph collectors are
@@ -303,8 +302,8 @@ to the email's **activity** log with who and when.
 
 The priority, topic and needs-a-reply on the open email are menus for everyone. A change is written
 to the n8n row (`PATCH …/rows/update`) together with `sorted_by = person`, logged in the activity,
-and the email moves to where it now belongs. Only the topics in `TOPICS` and High/Medium/Low are
-accepted (`POST /api/emails/{id}/labels`).
+and the email moves to where it now belongs. Only the topics in the current labels (Settings →
+Labels) and High/Medium/Low are accepted (`POST /api/emails/{id}/labels`).
 
 ### Replying
 
@@ -614,9 +613,9 @@ Continue*, and `AI tags` falls back to topic *Other*, sender *Other*, Medium, ne
 step "Sort this email by hand", `sorted_by` = `unsorted`; the page says "Not sorted" on such
 emails. Tested by feeding that same email again: saved as unsorted, and a normal email still sorted.
 
-**The page** filters by Topic and Sender; `TOPICS` and `SENDERS` in `app/src/mailflow/queue.py`
-must equal the `enum` lists. *Code of conduct* is shown in red. The Telegram High alert names the
-topic and the sender.
+**The page** filters by Topic and Sender in the order of the labels (Settings → Labels,
+`sorting.py`); a topic or sender since renamed or removed still shows in the filter while emails
+carry it. *Code of conduct* is shown in red. The Telegram High alert names the topic and the sender.
 
 ### 2.4 The pages
 
@@ -896,5 +895,5 @@ The detail is under [How each thing is handled](#how-each-thing-is-handled); in 
 | OpenRouter's catalogue cannot be read | The model list shows only the recommended models | Any model id can be typed; the list is tried again after 5 minutes |
 | Priority migration not yet run on a live n8n | New rows still say P1–P3, the alert still says P1 | The app reads both; run `tools/migrate_priority.py --apply` with the deploy |
 | The app serves its in-memory list (M14) | After a quiet spell the first visitor sees the list as it was, for about 2 s; a change made in n8n directly shows after up to 15 s | The sidebar says *Updating from n8n…*; the app is the only writer of statuses besides the Reply workflow it calls |
-| Hackathon labels changed in only one place | Topics the page does not list, or a filter that never matches | Change `TOPICS`/`SENDERS` in `queue.py` and the Process email prompt and schema together |
+| Process email edited by hand where the labels live | Saving labels is refused, naming the missing node or the changed answer form; nothing is written | Put the node back (each save keeps a copy of Process email in the app's store), then save again |
 | `MAILFLOW_SECRET_KEY` lost or changed | SMTP replies stop with "sealed with another key" | Kept in `.env` and in each app backup; enter the SMTP passwords again |
