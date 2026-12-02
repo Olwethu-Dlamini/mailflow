@@ -25,6 +25,9 @@ class Settings:
     google_client_secret: str = ""
     # The zone every date and time on the page is shown in (IANA name, e.g. Europe/London)
     time_zone: str = "Africa/Mbabane"
+    # Who runs this copy and whom to ask, named on the public privacy page (/privacy)
+    operator_name: str = ""
+    contact_email: str = ""
 
 
 def _need(name: str) -> str:
@@ -77,4 +80,6 @@ def from_env() -> Settings:
         google_client_secret=google_client_secret,
         secret_key=_secret_key(),
         time_zone=_time_zone(),
+        operator_name=os.environ.get("MAILFLOW_OPERATOR", "").strip(),
+        contact_email=os.environ.get("MAILFLOW_CONTACT", "").strip(),
     )

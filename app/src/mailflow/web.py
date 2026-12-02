@@ -5,6 +5,7 @@ Run: uvicorn --factory mailflow.web:main_app
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import re
@@ -14,6 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, Request
@@ -123,6 +125,20 @@ def _pages() -> tuple[dict[str, str], str]:
         for name in ("index.html", "login.html", "welcome.html", "privacy.html")
     }
     return pages, version
+
+
+def _privacy(page: str, settings: config.Settings) -> str:
+    """The privacy page with this copy's address, operator and contact (settings), HTML-escaped.
+    One pass over the {{…}} slots, so a value that looks like a slot is shown as typed."""
+    email = html.escape(settings.contact_email)
+    values = {
+        "origin": html.escape(settings.site_origin),
+        "host": html.escape(urlsplit(settings.site_origin).netloc or settings.site_origin),
+        "operator": html.escape(settings.operator_name) if settings.operator_name else "the organisation that set it up",
+        "ask": f'write to <a href="mailto:{email}">{email}</a>' if email else "ask the organisation that runs it",
+        "where": "at the address above" if email else "from the organisation that runs it",
+    }
+    return re.sub(r"\{\{(\w+)\}\}", lambda slot: values[slot.group(1)], page)
 
 
 def create_app(
@@ -256,6 +272,7 @@ def create_app(
         return {"ok": True}
 
     pages, version = _pages()
+    pages["privacy.html"] = _privacy(pages["privacy.html"], settings)
     if google is not None:  # the sign-in page shows "Continue with Google" from the first paint
         pages["login.html"] = pages["login.html"].replace("data-google hidden", "data-google")
 

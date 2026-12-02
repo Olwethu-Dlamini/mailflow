@@ -127,10 +127,21 @@ def test_privacy_page_is_public_and_linked_from_the_welcome_and_sign_in_pages(wo
     assert response.headers["cache-control"] == "no-cache"
     page = response.text
     assert "Signing in with Google" in page and "Limited Use" in page
-    assert "mailto:olwethudlamini10@gmail.com" in page
+    assert "{{" not in page and "the organisation that set it up" in page  # no operator configured
+    assert "mailto:" not in page and "ask the organisation that runs it" in page
     assert re.search(r'href="/static/app\.css\?v=[0-9a-f]{12}"', page)
     assert 'href="/privacy"' in client.get("/").text
     assert 'href="/privacy"' in client.get("/login").text
+
+
+def test_privacy_page_names_the_operator_and_contact_from_settings_escaped():
+    settings = dataclasses.replace(SETTINGS, operator_name="Ada <b>& Co</b> {{ask}}", contact_email="privacy@example.com")
+    client = TestClient(create_app(settings, FakeEngine(), Store(":memory:")), base_url=ORIGIN)
+    page = client.get("/privacy").text
+    assert "is run by Ada &lt;b&gt;&amp; Co&lt;/b&gt; {{ask}}." in page  # escaped, and a slot-like value stays as typed
+    assert '<a href="mailto:privacy@example.com">privacy@example.com</a>' in page
+    assert '<a href="https://mailflow.example">mailflow.example</a>' in page
+    assert "deleted, at the address above." in page
 
 
 def test_login_sets_an_httponly_strict_cookie_and_inbox_works(world):

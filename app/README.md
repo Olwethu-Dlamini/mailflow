@@ -194,8 +194,8 @@ Off until both settings are in `.env`. To turn it on:
    (`SITE_ORIGIN` + `/auth/google/callback`; for the laptop also `http://127.0.0.1:8770/auth/google/callback`).
 3. The OAuth consent screen asks only for `openid email profile`. Publish it, or while it is in
    *Testing* add each person as a test user. Publishing needs a privacy policy link: use
-   `SITE_ORIGIN` + `/privacy`. That page (`src/mailflow/static/privacy.html`) names who runs this
-   install and a contact address: change both for another install.
+   `SITE_ORIGIN` + `/privacy`. That page names who runs the copy and whom to write to:
+   `MAILFLOW_OPERATOR` and `MAILFLOW_CONTACT` in `.env`.
 4. Put `GOOGLE_CLIENT_ID=…` and `GOOGLE_CLIENT_SECRET=…` in `/opt/mailflow/app/.env` and run the
    deploy script again. The sign-in page then shows the button.
 
@@ -387,6 +387,7 @@ One copy per customer: their own n8n, their own app, their own settings. The ste
    | `N8N_URL` | no | n8n inside that network (default `http://n8n:5678`) |
    | `N8N_REPLY_URL` | no | The reply webhook (default `N8N_URL/webhook/mailflow/reply`) |
    | `MAILFLOW_TIME_ZONE` | no | The zone the page shows times in (default `Africa/Mbabane`); an unknown name stops start-up |
+   | `MAILFLOW_OPERATOR`, `MAILFLOW_CONTACT` | no | Who runs this copy and their email, shown on the public privacy page `/privacy` |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google": both or neither |
