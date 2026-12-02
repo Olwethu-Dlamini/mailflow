@@ -58,8 +58,9 @@ rebuilt with `bash deck/video/make.sh`; what the videos say is in `deck/video/na
 | 18 | **Replies** on another mailbox | "For a mailbox added earlier: the outgoing server. Tested, then the password is stored encrypted." |
 | 19 | **AI model**: the provider cards, then OpenRouter's model list, search "flash" | "Private on our server by default. Or nine cloud providers; OpenRouter gives hundreds of models with one key. Prices and context shown, recommended on top, keys checked first." |
 | 20 | Click the private model, **Use** | "Every change keeps a copy of the setup before it: going back is one click." |
-| 21 | **Alerts** | "High-priority emails and errors go to a Telegram chat." |
-| 22 | **Team**: add a person, then Disable | "Add people as staff or admin, reset a password, switch an account off." |
+| 21 | **Labels**: pick "Customer support", **Use this set**, rename a topic | "The topics and rules are ours to set: start from a set for our kind of team, then adjust. Saving keeps a copy first." |
+| 22 | **Alerts** | "High-priority emails and errors go to a Telegram chat." |
+| 23 | **Team**: add a person, then Disable | "Add people as staff or admin, reset a password, switch an account off." |
 
 ## 4. How it is built (1 minute)
 

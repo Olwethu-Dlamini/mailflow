@@ -100,12 +100,12 @@ s = d.slide("The AI", "Six answers per email, from instructions you can read", (
     "one line per topic, ending with the exact answer form. That structure matters with a 7B model: "
     "with the rules crammed into the schema it put ten of fifteen test emails under Registration; with "
     "the system prompt it got sixteen of sixteen topics right. Temperature zero means the same email "
-    "always gets the same answer. To change the topics, edit the prompt and the enum, and the TOPICS "
-    "list in the app."))
+    "always gets the same answer. To change the topics, edit them under Settings → Labels: the app "
+    "rewrites the prompt and the enum together."))
 for i, (head, body, fg, bg) in enumerate([
     ("Where it lives", "n8n → MailFlow · Process email → Sort with AI. Options → System Prompt Template: the rules. Schema: the six fields and allowed values.", VIOLET, VIOLET_SOFT),
     ("Model", "Ollama · mistral:latest on ai, temperature 0. Local: no email text leaves the server. ~30 s an email when loaded.", SKY, SKY_SOFT),
-    ("Changing topics", "Edit the system prompt line + the schema enum, then TOPICS / SENDERS in app/src/mailflow/queue.py.", AMBER, AMBER_SOFT),
+    ("Changing topics", "Settings → Labels: start from a set, edit topics, senders and priority rules. Saving rewrites the prompt and the schema enum.", AMBER, AMBER_SOFT),
 ]):
     card(s, MARGIN + i * Inches(3.98), TOP - Inches(0.1), Inches(3.85), Inches(2.25), head, body, accent=fg,
          tint=bg, head_size=16, body_size=13)
