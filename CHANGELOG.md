@@ -4,6 +4,9 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Privacy page** at `/privacy`, linked from the welcome and sign-in pages: what Google sign-in
+  receives and keeps, the account, cookies, the email MailFlow handles and for how long, who else
+  receives it, and whom to ask. Google's consent screen needs its address to publish.
 - **A new look**: neutral greys and black, the Inter font (shipped with the app) and a new logo. A
   theme button on every page switches between System, Light and Dark; this browser remembers it.
 - **Settings** for admins replaces the Integrations and Manage users dialogs: one page with

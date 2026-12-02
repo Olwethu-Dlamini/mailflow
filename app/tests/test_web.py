@@ -120,6 +120,19 @@ def test_root_shows_the_welcome_page_signed_out_and_the_queue_signed_in(world):
     assert 'id="boot"' in queue.text
 
 
+def test_privacy_page_is_public_and_linked_from_the_welcome_and_sign_in_pages(world):
+    client, _, _ = world
+    response = client.get("/privacy")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+    page = response.text
+    assert "Signing in with Google" in page and "Limited Use" in page
+    assert "mailto:olwethudlamini10@gmail.com" in page
+    assert re.search(r'href="/static/app\.css\?v=[0-9a-f]{12}"', page)
+    assert 'href="/privacy"' in client.get("/").text
+    assert 'href="/privacy"' in client.get("/login").text
+
+
 def test_login_sets_an_httponly_strict_cookie_and_inbox_works(world):
     client, _, _ = world
     cookie = login(client).headers["set-cookie"]

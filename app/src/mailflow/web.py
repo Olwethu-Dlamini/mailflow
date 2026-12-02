@@ -120,7 +120,7 @@ def _pages() -> tuple[dict[str, str], str]:
     version = hashlib.sha256(b"".join(p.name.encode() + p.read_bytes() for p in files)).hexdigest()[:12]
     pages = {
         name: re.sub(r'((?:href|src)="/static/[^"?]+)"', rf'\1?v={version}"', (STATIC / name).read_text())
-        for name in ("index.html", "login.html", "welcome.html")
+        for name in ("index.html", "login.html", "welcome.html", "privacy.html")
     }
     return pages, version
 
@@ -210,8 +210,8 @@ def create_app(
             # Only this version's files: an old or future ?v, or a missing file, must not stay in a
             # shared cache for a year (the next version's hash can be worked out from the source).
             response.headers["Cache-Control"] = YEAR
-        elif request.url.path.startswith("/static/") or request.url.path == "/login":
-            # The sign-in page and unstamped files: re-check with the server on every load.
+        elif request.url.path.startswith("/static/") or request.url.path in ("/login", "/privacy"):
+            # The sign-in and privacy pages and unstamped files: re-check with the server on every load.
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -281,6 +281,10 @@ def create_app(
     @app.get("/login")
     def login_page():
         return HTMLResponse(pages["login.html"])
+
+    @app.get("/privacy")
+    def privacy_page():  # public: Google's consent screen links here
+        return HTMLResponse(pages["privacy.html"])
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

@@ -399,6 +399,7 @@ dialog.narrow { max-width: min(560px, 94vw); }
 .notice { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--red-soft); font-size: 13px; line-height: 1.45; }
 .notice.ok { background: var(--green-soft); }
 .fine { margin: 24px 0 0; color: var(--faint); font-size: 12px; line-height: 1.5; text-align: center; }
+.fine a { color: inherit; }
 @media (max-width: 900px) {
   .auth { grid-template-columns: 1fr; }
   .auth-pitch { display: none; }
@@ -485,6 +486,17 @@ dialog.narrow { max-width: min(560px, 94vw); }
 .wl-section h2 { scroll-margin-top: 80px; }
 .wl-footer { border-top: 1px solid var(--line); background: var(--bg); font-size: 14px; }
 .wl-footer a { color: var(--text); }
+.wl-foot-links { display: flex; gap: 20px; }
+/* the privacy page: one readable column */
+.wl-wrap.legal { max-width: 760px; padding-top: 56px; padding-bottom: 72px; }
+.legal h1 { margin: 0 0 6px; font-size: 36px; letter-spacing: -.03em; }
+.legal h2 { margin: 36px 0 10px; font-size: 20px; letter-spacing: -.01em; }
+.legal p, .legal li { color: var(--muted); font-size: 15px; }
+.legal p { margin: 0 0 12px; }
+.legal ul { margin: 0 0 12px; padding-left: 20px; }
+.legal li + li { margin-top: 6px; }
+.legal a, .legal b { color: var(--text); }
+.legal-date { color: var(--faint) !important; font-size: 13px !important; }
 @media (max-width: 960px) {
   .wl-links { display: none; }
   .wl-hero-grid { grid-template-columns: 1fr; gap: 40px; }

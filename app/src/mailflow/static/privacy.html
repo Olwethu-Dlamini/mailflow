@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Privacy · MailFlow</title>
+<meta name="description" content="What MailFlow keeps about you, why, for how long, and who else receives it.">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+</head>
+<body class="welcome-page">
+<header class="wl-header">
+  <div class="wl-wrap wl-bar">
+    <a class="brand" href="/" aria-label="MailFlow home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow
+    </a>
+    <div class="wl-actions">
+      <button type="button" class="icon-btn" data-theme-toggle></button>
+      <a class="btn primary" href="/login">Sign in</a>
+    </div>
+  </div>
+</header>
+
+<main class="wl-wrap legal">
+  <h1>Privacy</h1>
+  <p class="legal-date">Last changed 2 December 2026</p>
+
+  <p>MailFlow at <a href="https://mailflow.22112002.xyz">mailflow.22112002.xyz</a> is run by Olwethu Dlamini.
+  For questions, or to see, correct or delete what is kept about you, write to
+  <a href="mailto:olwethudlamini10@gmail.com">olwethudlamini10@gmail.com</a>.</p>
+
+  <p>MailFlow is a shared inbox for a team. Only people an admin has added can sign in; there is no public sign-up.</p>
+
+  <h2>Signing in with Google</h2>
+  <p>When you choose <b>Continue with Google</b>, MailFlow asks Google only for your basic profile
+  (<code>openid email profile</code>). It gets no access to your Gmail, Drive, contacts or calendar.</p>
+  <ul>
+    <li>MailFlow uses your email address and Google account id only to find the account an admin already made for you.
+      If there is none, you are not signed in and nothing is stored; the refused address is written to the server's log.</li>
+    <li>On your first Google sign-in, your Google account id is stored with your account, so only that Google account can
+      sign in as you. An admin's password reset removes it. Your name and picture from Google are not stored.</li>
+    <li>This information is not shared, sold, used for advertising or used to train AI.</li>
+    <li>MailFlow's use of information received from Google APIs adheres to the
+      <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+      including the Limited Use requirements.</li>
+  </ul>
+
+  <h2>Your account</h2>
+  <ul>
+    <li>Kept: your email address, the name an admin entered, whether you are an admin, your password as a salted scrypt
+      hash (never the password itself) and, if you use it, your Google account id.</li>
+    <li>Accounts stay until an admin removes them. A session lasts at most 7 days, and ends after 12 hours without use,
+      at sign-out and when your password changes.</li>
+  </ul>
+
+  <h2>Cookies and browser storage</h2>
+  <ul>
+    <li>One cookie keeps you signed in. A second, short-lived one (10 minutes) exists only while a Google sign-in is in progress.</li>
+    <li>Your browser remembers your light/dark choice and whether the sidebar is open. This never leaves your browser.</li>
+    <li>No analytics, advertising or tracking, and no fonts or scripts from other sites.</li>
+  </ul>
+
+  <h2>The email MailFlow handles</h2>
+  <p>MailFlow reads the team's mailboxes and keeps a working copy of each email so the team can sort and answer it.
+  If you wrote to one of those mailboxes, this covers your data too.</p>
+  <ul>
+    <li>Kept per email: the sender's name and address, the subject, the first 4,000 characters of the text, and what the
+      AI made of it (a summary, a next step and labels). Attachments are not kept.</li>
+    <li>Emails are deleted after 90 days. Who handled which email, and the team's activity log, after 120 days.
+      The original stays in the mailbox: MailFlow does not move or delete it.</li>
+    <li>To sort an email, its text goes to the AI model the admin chose. With a model on MailFlow's own server it stays
+      there; with a hosted provider (for example OpenAI, Anthropic or Google), that provider receives it.</li>
+    <li>If alerts are on, a High priority email's sender, subject and summary are sent to the team's Telegram chat.</li>
+    <li>Pages reach you through Cloudflare, which carries the traffic between your browser and the server.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <p>You can ask for a copy of what is kept about you, and for it to be corrected or deleted, at the address above.
+  You will get an answer within 30 days. You may also complain to your data-protection authority; in South Africa that
+  is the Information Regulator.</p>
+
+  <h2>Changes</h2>
+  <p>When this page changes, the date at the top changes with it.</p>
+</main>
+
+<footer class="wl-footer">
+  <div class="wl-wrap wl-bar">
+    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg>MailFlow</span>
+    <a href="/login">Sign in</a>
+  </div>
+</footer>
+</body>
+</html>

@@ -193,7 +193,9 @@ Off until both settings are in `.env`. To turn it on:
 2. **Authorised redirect URI**: `https://mailflow.22112002.xyz/auth/google/callback`
    (`SITE_ORIGIN` + `/auth/google/callback`; for the laptop also `http://127.0.0.1:8770/auth/google/callback`).
 3. The OAuth consent screen asks only for `openid email profile`. Publish it, or while it is in
-   *Testing* add each person as a test user.
+   *Testing* add each person as a test user. Publishing needs a privacy policy link: use
+   `SITE_ORIGIN` + `/privacy`. That page (`src/mailflow/static/privacy.html`) names who runs this
+   install and a contact address: change both for another install.
 4. Put `GOOGLE_CLIENT_ID=…` and `GOOGLE_CLIENT_SECRET=…` in `/opt/mailflow/app/.env` and run the
    deploy script again. The sign-in page then shows the button.
 
