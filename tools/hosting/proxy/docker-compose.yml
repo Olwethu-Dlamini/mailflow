@@ -1,0 +1,33 @@
+# The one Caddy in front of every customer's MailFlow on this server (docs/HOSTING.md). Copied to
+# MAILFLOW_HOSTING_DIR/caddy by tools/hosting/new-customer.sh, with a .env it makes.
+# Each customer's app joins the edge network made here; n8n stays on the customer's own network.
+name: mailflow-proxy
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro  # sites/NAME.caddy, one per customer
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        # A fixed address: each app believes the visitor's address (for the login lockout) only from
+        # it (TRUSTED_PROXY in the customer's mailflow.env).
+        ipv4_address: ${CADDY_IP:?made by tools/hosting}
+
+networks:
+  edge:
+    name: mailflow-edge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?made by tools/hosting}
+
+volumes:
+  caddy_data:
+  caddy_config:

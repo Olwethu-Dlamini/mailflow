@@ -2,7 +2,8 @@
 
 One copy per organisation, on a server you control: n8n (the engine that collects, sorts and sends),
 the MailFlow app (the page your team works in) and Caddy (HTTPS), started and connected by one script.
-MailFlow is free under the [GNU AGPL-3.0](../LICENSE).
+MailFlow is free under the [GNU AGPL-3.0](../LICENSE). To host a copy for each of several customers on
+one server, see [HOSTING.md](HOSTING.md).
 
 ## What you need
 

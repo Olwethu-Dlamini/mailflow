@@ -26,6 +26,7 @@ The screens show made-up emails (`deck/demo_server.py`), never real mail.
 | | |
 |---|---|
 | **Yourself** | One copy per organisation on a server you control, installed with one command: [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) |
+| **For customers** | One copy per customer on one server behind one Caddy, with scripts for adding, updating, backing up and watching them: [docs/HOSTING.md](docs/HOSTING.md) |
 | **Hosted** | Ask the address on the [privacy page](https://mailflow.22112002.xyz/privacy) |
 
 ## Read more

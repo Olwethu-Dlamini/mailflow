@@ -1,0 +1,8 @@
+# The shared Caddy (docs/HOSTING.md): one site file per customer, written by
+# tools/hosting/new-customer.sh, taken in by `caddy reload` without a restart. Caddy gets and renews
+# each customer's certificate by itself.
+# An email for Let's Encrypt's expiry notices can go in a global options block at the top:
+#   {
+#   	email you@example.com
+#   }
+import /etc/caddy/sites/*.caddy

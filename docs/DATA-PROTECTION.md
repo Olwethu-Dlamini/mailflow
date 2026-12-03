@@ -3,7 +3,8 @@
 This page is for a company that runs MailFlow or has it run for them. It says what personal data
 MailFlow keeps, where, for how long, who can see it and who else may receive it. It describes the
 software as it is today. It is not legal advice: check your own duties under POPIA, GDPR or any
-other law that applies to you.
+other law that applies to you. Each copy also has a public privacy page at `/privacy` that names
+who runs it (`MAILFLOW_OPERATOR`, `MAILFLOW_CONTACT`) and tells the people concerned the same in short.
 
 MailFlow has two parts that hold data:
 
@@ -45,7 +46,7 @@ n8n keeps these in its credentials store, encrypted with n8n's own key:
 - the shared secret the app uses to call the Reply workflow.
 
 The app hands these to n8n and does not keep them (`app/src/mailflow/vault.py`, `app/README.md`
-"Integrations").
+"Settings (admins)").
 
 ### In n8n: run history
 
@@ -68,6 +69,7 @@ them to match your retention.
 | `activity` | Who did what to an email and when: took it, replied, changed its status, corrected a label. The reply text itself is not kept here |
 | `mailboxes` | SMTP settings for replies, with the SMTP password sealed with `MAILFLOW_SECRET_KEY` (Fernet). A copy of the database alone does not reveal the password |
 | `n8n_backups` | Copies of the n8n workflows the app changed (the last 50). These hold settings such as the Telegram chat id, not email text |
+| `sorting` | The labels the AI sorts with (Settings → Labels): topics, kinds of sender and priority rules as the admins wrote them, and who changed them last. No email text |
 
 ### In the app's memory
 
@@ -79,7 +81,7 @@ This copy goes away when the app stops.
 The app writes short lines to its container log: which team member changed an email's status or
 replied (by email address and row id), and which admin connected a mailbox (sign-in name and
 server). No email text. Docker keeps at most three log files of 10 MB each
-(`app/docker-compose.yml`), so older lines drop off on their own.
+(`install/docker-compose.yml`), so older lines drop off on their own.
 
 ### In the browser
 
@@ -107,13 +109,14 @@ session still cannot be used. The 90 days only hold if `MailFlow · Cleanup` is 
 
 ## Who sees what
 
-- **Every signed-in team member sees every email** MailFlow has collected, from every connected
-  mailbox. There are no per-mailbox or per-person limits on reading. The "Mine" view is a filter,
-  not a restriction.
-- Every team member can change an email's status, take it, correct its labels, reply to it and
-  read its activity log. Staff can only take an email nobody has, or let theirs go.
-- **Admins** also add, disable and reset accounts, give emails to people, and manage the
-  integrations: mailboxes, SMTP replies, the AI provider and the Telegram alerts.
+- **By default every signed-in team member sees every email** MailFlow has collected, from every
+  connected mailbox. An admin can limit a staff member to some mailboxes (Settings → Team); mail
+  from the others then answers "not found" for them. Admins always see all. The "Mine" view is a
+  filter, not a restriction.
+- Every team member can change the status of an email they see, take it, correct its labels,
+  reply to it and read its activity log. Staff can only take an email nobody has, or let theirs go.
+- **Admins** also add, disable and reset accounts, give emails to people, and change Settings:
+  mailboxes and SMTP replies, the AI model, the labels and rules, the Telegram alerts and the team.
 - **Whoever runs the server** (you, or the owner if they host it for you) can read the n8n data
   table, n8n's run history, the SQLite file and the logs.
 - Nobody can sign up on their own. An admin adds each account
@@ -125,11 +128,11 @@ Which outside services see data depends on how MailFlow is set up.
 
 | Service | When | What it receives |
 |---|---|---|
-| The AI provider you choose (Groq, OpenAI, Mistral cloud or Anthropic) | Only when you pick a cloud provider under Integrations → AI | For each email the rules do not catch: the sender's name and address, the subject and the first 4,000 characters of the body. With Mistral on your own server (Ollama) nothing leaves the server |
-| Telegram | When alerts are set up | For each P1 email: the mailbox, the topic, the sender's name and address, the subject, the summary and the next step. For each workflow error: the workflow, the failing step and the error message |
+| The AI provider you choose | Only when you pick a hosted one under Settings → AI model: OpenRouter (which passes it to the model's maker), OpenAI, Anthropic, Google Gemini, Mistral (cloud), Groq, DeepSeek or xAI | For each email the rules do not catch: the sender's name and address, the subject and the first 4,000 characters of the body. With Mistral on your own server (Ollama) nothing leaves the server |
+| Telegram | When alerts are set up (Settings → Alerts) | For each High-priority email: the mailbox, the topic, the sender's name and address, the subject, the summary and the next step. For each workflow error: the workflow, the failing step and the error message |
 | Google | When "Continue with Google" is on | The sign-in of team members who use it. Google sends back their name, email address and account id |
 | Google, Microsoft or your mail host | Always, for the mailboxes you connect | They already hold the mail. MailFlow signs in to read it, and replies leave through Gmail or through the SMTP server you set up |
-| Cloudflare | In the setup where the owner hosts MailFlow for you, the page is reached through a Cloudflare tunnel | Cloudflare carries all page traffic, including email text shown on the page and sign-in details, and sees it unencrypted between its edge and the tunnel |
+| Cloudflare | Only where Cloudflare's proxy or a tunnel sits in front of the server (the owner's own copy does this; the hosting setup in [HOSTING.md](HOSTING.md) does not) | Cloudflare carries all page traffic, including email text shown on the page and sign-in details, and sees it unencrypted between its edge and the server |
 
 If you install MailFlow yourself, you choose the hosting and whether a service like Cloudflare sits
 in front of it.
@@ -145,9 +148,12 @@ capabilities. The full list is in [app/README.md](../app/README.md#security).
 ## What you need to do
 
 - **If the owner hosts MailFlow for you**, they process your mail on your behalf. Put a data
-  processing agreement in place with them before you connect a mailbox.
+  processing agreement in place with them before you connect a mailbox
+  ([DPA-TEMPLATE.md](DPA-TEMPLATE.md) is a starting point, and [SUBPROCESSORS.md](SUBPROCESSORS.md)
+  lists who else may receive data). Their nightly backups keep your data for 7 nights (by default)
+  after it is deleted.
 - **Choose where the AI runs.** To keep email text on your own server, use "Mistral on your own
-  server (Ollama)" under Integrations → AI. A cloud provider receives the text described above;
+  server (Ollama)" under Settings → AI model. A hosted provider receives the text described above;
   check its terms first.
 - **Decide on retention.** Change the 90 days in `MailFlow · Cleanup` if your policy needs another
   period, keep the workflow active, and set n8n's run history and your backups to match.
@@ -164,7 +170,8 @@ capabilities. The full list is in [app/README.md](../app/README.md#security).
 - **Answer requests from your team members.** Their account is in the app's SQLite file. The page
   can disable an account but not delete it; deleting one means editing the SQLite file on the
   server.
-- **Limit who gets an account.** Everyone with an account sees every email (above). Disable
-  accounts when people leave.
+- **Limit who gets an account, and what they see.** Without a limit, everyone with an account sees
+  every email (above); limit staff to their mailboxes in Settings → Team. Disable accounts when
+  people leave.
 - **Keep `MAILFLOW_SECRET_KEY` and the server's `.env` safe**, and keep the n8n database in your
   backup.

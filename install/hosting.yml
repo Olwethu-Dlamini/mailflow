@@ -1,0 +1,28 @@
+# For hosting many customers on one server (docs/HOSTING.md), on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f hosting.yml ...   (tools/hosting/lib.sh does this)
+# The single-team install (install.sh) does not use this file.
+# - No Caddy of its own: the shared one (tools/hosting/proxy) reaches the app over the mailflow-edge
+#   network, under the alias MAILFLOW_EDGE_ALIAS (mailflow-NAME).
+# - No published port for n8n: its page is opened over an SSH tunnel to its fixed address N8N_IP.
+# - MAILFLOW_SUBNET is set per customer (docker-compose.yml's default would clash between customers).
+services:
+  n8n:
+    ports: !reset []
+    networks:
+      mailflow:
+        ipv4_address: ${N8N_IP:?made by tools/hosting/new-customer.sh}
+
+  mailflow:
+    networks:
+      mailflow: {}
+      edge:
+        aliases:
+          - ${MAILFLOW_EDGE_ALIAS:?made by tools/hosting/new-customer.sh}
+
+  caddy:
+    profiles: [single-team]  # never started here
+
+networks:
+  edge:
+    name: mailflow-edge
+    external: true

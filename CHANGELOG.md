@@ -4,6 +4,21 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Who sees which mailbox** (Settings → Team): an admin can limit a staff member to chosen
+  mailboxes. They only see, count, open, change and answer mail from those mailboxes, and can only
+  be given emails from them; mail from other mailboxes answers "not found". Everyone sees every
+  mailbox until an admin changes that; admins always see all. Removing a mailbox also removes it
+  from the people limited to it.
+- **Hosting**: one MailFlow per customer on one server behind one shared Caddy, with
+  `tools/hosting/` (new-customer, update-all, backup-all, status, remove-customer, customer) and
+  the runbook [docs/HOSTING.md](docs/HOSTING.md). `install/hosting.yml` is the overlay they use;
+  the single-team install is unchanged.
+- A data processing agreement template ([docs/DPA-TEMPLATE.md](docs/DPA-TEMPLATE.md)) and the
+  sub-processor list ([docs/SUBPROCESSORS.md](docs/SUBPROCESSORS.md)), both to be checked by a
+  lawyer. [docs/DATA-PROTECTION.md](docs/DATA-PROTECTION.md) brought up to date.
+- The privacy page names the network service pages pass through only where one is set
+  (`MAILFLOW_CDN`; this repo's own `app/docker-compose.yml` says Cloudflare).
+
 ## 1.1.0 - 2026-12-03
 
 - **Releases**: each version is published as an image on GitHub's registry
