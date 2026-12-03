@@ -403,6 +403,7 @@ next to an n8n that already runs (as on `ai`):
    | `MAILFLOW_OPERATOR`, `MAILFLOW_CONTACT` | no | Who runs this copy and their email, shown on the public privacy page `/privacy` |
    | `MAILFLOW_HOSTED_PRICE` | no | Only where hosting is sold: the price per person per month (`'$15'`); with `MAILFLOW_CONTACT`, the welcome page offers self-hosting and hosting |
    | `MAILFLOW_CDN` | no | The network service pages pass through, named on `/privacy` (this compose file sets `Cloudflare`; empty elsewhere: not named) |
+   | `MAILFLOW_WATCHDOG_MINUTES` | no | How often the app looks for mailbox collectors n8n says are on but that stopped, and switches them off and on (default `5`; `0`: never) |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google", and "Connect Google" for Gmail mailboxes ([docs/MAILBOX-SIGN-IN.md](../docs/MAILBOX-SIGN-IN.md)): both or neither |

@@ -163,6 +163,9 @@ class FakeN8n:
         self.refuse = set()  # (method, path start) answered 500, to test what happens when n8n fails midway
         self.unpublishing: dict[str, int] = {}  # workflow id → DELETEs still answered 409
         self.fail_after = set()  # (method, path start) carried out, then answered 500 (a timeout after the save)
+        self.busy_activations = 0  # 409s an activate right after a deactivate gets (n8n still unpublishing)
+        self._reactivating: dict[str, int] = {}
+        self.executions: list[dict] = []  # the runs n8n kept, newest first
 
     @staticmethod
     def _answer(status: int, body) -> httpx.Response:
@@ -182,6 +185,9 @@ class FakeN8n:
             return answer
         if parts[0] == "credentials":
             return self._credentials(method, parts[1:], body)
+        if parts == ["executions"] and method == "GET":
+            wanted = request.url.params.get("workflowId")
+            return self._answer(200, {"data": [copy.deepcopy(e) for e in self.executions if e["workflowId"] == wanted], "nextCursor": None})
         return self._answer(404, {"message": "not found"})
 
     def _workflows(self, method: str, rest: list[str], body) -> httpx.Response:
@@ -204,9 +210,13 @@ class FakeN8n:
             workflow.update(copy.deepcopy(body))
             return self._answer(200, copy.deepcopy(workflow))
         if method == "POST" and rest[1:] in (["activate"], ["deactivate"]):
+            if rest[1] == "activate" and self._reactivating.get(rest[0], 0) > 0:
+                self._reactivating[rest[0]] -= 1
+                return self._answer(409, {"message": "Workflow is still being unpublished. Please try again in a few moments."})
             workflow["active"] = rest[1] == "activate"
             # n8n 2.47 answers 409 "still being unpublished" to a DELETE for a few seconds after this.
             self.unpublishing[rest[0]] = 2 if rest[1] == "deactivate" else 0
+            self._reactivating[rest[0]] = self.busy_activations if rest[1] == "deactivate" else 0
             return self._answer(200, copy.deepcopy(workflow))
         if method == "DELETE":
             if self.unpublishing.get(rest[0], 0) > 0:

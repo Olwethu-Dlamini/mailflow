@@ -4,6 +4,13 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Stuck collectors are restarted**: when n8n reports a mailbox's collector as on but its trigger
+  stopped (for example after the IMAP server dropped the connection), MailFlow switches it off and
+  on again, with longer waits if it keeps stopping. Settings shows "Restarted HH:MM after its
+  connection dropped" for a day, or "Not collecting" when n8n will not start it. To see such
+  failures, MailFlow publishes `MailFlow · Errors` and has it keep its successful runs (backed up
+  first; left alone if an admin chose "none"). `MAILFLOW_WATCHDOG_MINUTES` (default 5, 0 = off).
+
 ## 1.2.0 - 2026-12-03
 
 - **Mailboxes by signing in** (Settings → Mailboxes → Add mailbox): connect a Gmail (Google

@@ -15,6 +15,7 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -28,6 +29,7 @@ from .n8n import Engine, EngineDown
 from .oauth import Connected, MailboxSignIn
 from .store import OAUTH_KINDS, Store, User
 from .vault import Vault, VaultLocked
+from .watchdog import Watchdog
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ MAX_SINCE_DAYS = 30
 QUIET_DAYS = 3  # a collecting mailbox with no email for this long gets a warning in the status check
 AI_SAMPLE = 50  # the status check looks at this many newest emails for ones the AI could not sort
 AI_UNSORTED_SHARE = 0.2
+RESTART_SHOWN = 86400  # seconds a restart by the watchdog is shown in Settings
 
 
 class ImapLogin(BaseModel):
@@ -259,11 +262,24 @@ def add_routes(
     vault: Vault,
     clock: Callable[[], float],
     reply_mailboxes: list[str],
+    watchdog: Watchdog,
+    time_zone: str,
     sign_in: MailboxSignIn | None = None,
 ) -> None:
     """Add the /api/integrations routes; `reply_mailboxes` are those n8n's Reply workflow answers,
-    `sign_in` the providers mailboxes can be connected through by signing in (None: none)."""
+    `sign_in` the providers mailboxes can be connected through by signing in (None: none), `time_zone`
+    the one times are written in."""
     catalogue = ig.ModelCatalogue(outside)
+    zone = ZoneInfo(time_zone)
+
+    def _watched(workflow: dict | None) -> tuple[str | None, float | None]:
+        """What the watchdog knows of a collector: why it is not collecting (None: nothing), and
+        when it restarted it in the last day with n8n agreeing (None: it did not)."""
+        if not workflow:
+            return None, None
+        restart = store.last_restart(workflow["id"]) or {"at": 0.0, "error": None}
+        stopped = watchdog.stopped.get(workflow["id"]) or restart["error"]
+        return stopped, restart["at"] if not restart["error"] and clock() - restart["at"] < RESTART_SHOWN else None
 
     async def _collectors() -> tuple[dict, dict[str, dict], list[dict]]:
         return await collectors(n8n)
@@ -284,6 +300,7 @@ def add_routes(
         saved = store.mailbox(label)
         smtp = _smtp_public(saved)
         kind = saved["kind"] if saved else ig.collector_kind(workflow or {})
+        stopped, restarted = _watched(workflow)
         return {
             "label": label,
             "kind": kind,  # imap, or gmail / outlook: connected by signing in
@@ -291,6 +308,8 @@ def add_routes(
             "workflow_id": workflow["id"] if workflow else None,
             "name": workflow.get("name", "") if workflow else "",
             "active": bool(workflow and workflow.get("active")),
+            "stopped": stopped,  # why the watchdog (watchdog.py) sees it not collecting, else None
+            "restarted_at": datetime.fromtimestamp(restarted, UTC).isoformat() if restarted else None,
             # Only what the app made can be removed from here; hand-made ones are paused at most.
             "managed": bool(saved and workflow and saved.get("workflow_id") == workflow["id"]),
             "last_email": last_email,
@@ -445,6 +464,7 @@ def add_routes(
     async def _switch(label: str, active: bool, admin: User) -> dict:
         workflow = await _collector(label)
         await n8n.set_active(workflow["id"], active)
+        watchdog.forget(workflow["id"])
         log.info("%s %s the mailbox %s", admin.email, "resumed" if active else "paused", label)
         return _mailbox_json(label, {**workflow, "active": active})
 
@@ -464,6 +484,7 @@ def add_routes(
             raise IntegrationError("This mailbox was set up in n8n by hand: pause it here, or remove it in n8n.")
         await n8n.set_active(workflow["id"], False)
         await n8n.delete_workflow(workflow["id"])
+        watchdog.forget(workflow["id"])
         if saved.get("reply_workflow_id"):
             try:
                 await n8n.set_active(saved["reply_workflow_id"], False)
@@ -728,7 +749,11 @@ def add_routes(
             # Set up or changed in the last few days: no email yet is no sign of trouble.
             changed_at = (store.mailbox(label) or {}).get("updated_at") or 0.0
             quiet = (last is None or now - last > QUIET_DAYS * 86400) and now - changed_at > QUIET_DAYS * 86400
-            if workflow is None:
+            stopped, restarted = _watched(workflow)
+            if stopped:
+                advice = "Reconnect it if its sign-in has ended." if ig.collector_kind(workflow) in OAUTH_KINDS else "Check its sign-in and mail server."
+                add(area, "fail", "Collecting", f"Not collecting: n8n cannot start it ({stopped}). {advice} MailFlow keeps trying.", "signin", label)
+            elif workflow is None:
                 add(area, "warn", "Collecting", "No collector in n8n: no email from it comes in.", "mailboxes")
             elif not workflow.get("active"):
                 add(area, "warn", "Collecting", f"Paused: no new email is collected. {seen}", "mailboxes")
@@ -736,6 +761,8 @@ def add_routes(
                 add(area, "warn", "Collecting", f"On, but quiet. {seen} If mail did arrive, check its sign-in.", "signin", label)
             else:
                 add(area, "ok", "Collecting", f"On. {seen}" if rows is not None else "On.")
+            if restarted and not stopped:
+                add(area, "info", "Restarted", f"Restarted {datetime.fromtimestamp(restarted, zone):%H:%M} after its connection dropped.", None, label)
             saved = store.mailbox(label) or {}
             if saved.get("kind") in OAUTH_KINDS:
                 own = by_id.get(saved.get("reply_workflow_id"))

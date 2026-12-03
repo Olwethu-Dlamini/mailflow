@@ -4,21 +4,26 @@ n8n, the providers, Telegram and the mail servers are the stand-ins in deck/demo
 refuse what the real ones refuse where it matters (wrong fields, keys, passwords).
 """
 
+import asyncio
 import dataclasses
 import json
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from test_watchdog import trigger_failed
 from test_web import ORIGIN, PASSWORD, SETTINGS, FakeEngine
 
 from mailflow import auth, integrations, mailer
 from mailflow.integrations import N8nAdmin
 from mailflow.store import Store
+from mailflow.watchdog import GRACE, Watchdog
 from mailflow.web import create_app
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deck"))
@@ -684,3 +689,24 @@ def test_the_status_check_says_what_is_down(world):
     result = client().get("/api/integrations/status").json()["checks"]
     states = {(c["area"], c["title"]): c["state"] for c in result}
     assert states == {("n8n", "Emails table"): "fail", ("n8n", "n8n API key"): "fail", ("Server", "Secret key"): "ok"}
+
+
+def test_the_status_check_and_the_mailbox_list_show_what_the_watchdog_did(world):
+    client, n8n, engine, store = world
+    now = time.time()
+    n8n.executions = [trigger_failed(workflow_id, now - GRACE) for workflow_id in ("coll-hello", "coll-sponsors")]
+    n8n.refuse.add(("POST", "/workflows/coll-sponsors/activate"))
+    asyncio.run(Watchdog(N8nAdmin(SETTINGS, transport=httpx.MockTransport(n8n)), engine, store).check())
+    boss = client()
+    at = datetime.fromtimestamp(store.last_restart("coll-hello")["at"], ZoneInfo(SETTINGS.time_zone)).strftime("%H:%M")
+    restarted = checks(boss, "Mailbox hello@")["Restarted"]
+    assert (restarted["state"], restarted["detail"]) == ("info", f"Restarted {at} after its connection dropped.")
+    stopped = checks(boss, "Mailbox sponsors@")["Collecting"]
+    assert stopped["state"] == "fail" and (stopped["fix"], stopped["mailbox"]) == ("signin", "sponsors@")
+    assert stopped["detail"].startswith("Not collecting: n8n cannot start it (n8n answered 500 for POST /workflows/coll-sponsors/activate")
+    overview = boss.get("/api/integrations").json()
+    assert mailbox(overview, "hello@")["restarted_at"] and mailbox(overview, "hello@")["stopped"] is None
+    assert mailbox(overview, "sponsors@")["stopped"].startswith("n8n answered 500")
+    n8n.refuse.clear()
+    assert boss.post("/api/integrations/mailboxes/sponsors@/pause", headers=H).status_code == 200  # the admin takes it back
+    assert checks(boss, "Mailbox sponsors@")["Collecting"]["detail"].startswith("Paused")

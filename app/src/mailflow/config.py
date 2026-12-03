@@ -41,6 +41,9 @@ class Settings:
     hosted_price: str = ""
     # The network service pages pass through (e.g. "Cloudflare"), named on the privacy page. Empty: not named.
     cdn: str = ""
+    # How often (minutes) the app looks for mailbox collectors n8n says are on but that stopped
+    # collecting, and restarts them (watchdog.py). 0: never.
+    watchdog_minutes: int = 5
 
 
 def _need(name: str) -> str:
@@ -86,6 +89,13 @@ def _time_zone() -> str:
     return name
 
 
+def _watchdog_minutes() -> int:
+    raw = os.environ.get("MAILFLOW_WATCHDOG_MINUTES", "").strip() or "5"
+    if not raw.isdecimal() or int(raw) > 1440:
+        raise SystemExit(f"MAILFLOW_WATCHDOG_MINUTES={raw!r} is not a number of minutes from 0 (off) to 1440")
+    return int(raw)
+
+
 def from_env() -> Settings:
     n8n_url = os.environ.get("N8N_URL", "http://n8n:5678").rstrip("/")
     google_client_id, google_client_secret = _google()
@@ -113,4 +123,5 @@ def from_env() -> Settings:
         contact_email=os.environ.get("MAILFLOW_CONTACT", "").strip(),
         hosted_price=os.environ.get("MAILFLOW_HOSTED_PRICE", "").strip(),
         cdn=os.environ.get("MAILFLOW_CDN", "").strip(),
+        watchdog_minutes=_watchdog_minutes(),
     )

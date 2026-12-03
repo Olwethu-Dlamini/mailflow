@@ -33,6 +33,7 @@ from .oauth import CALLBACK_PATH as MAILBOX_CALLBACK
 from .oauth import MailboxRefused, MailboxSignIn
 from .store import NO_PASSWORD, OAUTH_KINDS, Store, User
 from .vault import Vault, VaultLocked
+from .watchdog import Watchdog
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +193,7 @@ def create_app(
     n8n_admin = n8n_admin or N8nAdmin(settings)
     outside = outside or httpx.AsyncClient(timeout=httpx.Timeout(20.0))  # AI providers and Telegram
     vault = Vault(settings.secret_key)
+    watchdog = Watchdog(n8n_admin, engine, store, clock)
     # Over https the "__Host-" prefix ties the session cookie to this exact host, so a sibling
     # subdomain cannot plant its own; plain-http testing cannot use the prefixes.
     cookie = f"__Host-{COOKIE}" if settings.cookie_secure else COOKIE
@@ -207,9 +209,12 @@ def create_app(
         engine.warm()  # read the list now, so the first visitor does not wait for n8n
         # A client secret renewed in the .env reaches the signed-in mailboxes' n8n credentials.
         syncing = asyncio.create_task(integrations_api.sync_sign_ins(n8n_admin, store, mailbox_sign_in)) if mailbox_sign_in else None
+        # Collectors n8n says are on but whose trigger stopped are switched off and on (watchdog.py).
+        watching = asyncio.create_task(watchdog.run(settings.watchdog_minutes * 60)) if settings.watchdog_minutes else None
         yield
-        if syncing:
-            syncing.cancel()
+        for task in (syncing, watching):
+            if task:
+                task.cancel()
         for client in (engine, google, n8n_admin, outside, mailbox_sign_in):
             if hasattr(client, "aclose"):
                 await client.aclose()
@@ -796,7 +801,7 @@ def create_app(
 
     integrations_api.add_routes(
         app, admin_user=admin_user, store=store, n8n=n8n_admin, engine=engine, outside=outside, vault=vault, clock=clock,
-        reply_mailboxes=REPLY_MAILBOXES, sign_in=mailbox_sign_in,
+        reply_mailboxes=REPLY_MAILBOXES, sign_in=mailbox_sign_in, watchdog=watchdog, time_zone=settings.time_zone,
     )
 
     return app

@@ -94,6 +94,16 @@ CREATE TABLE IF NOT EXISTS user_mailboxes (
     mailbox TEXT NOT NULL,
     PRIMARY KEY (user_id, mailbox)
 );
+-- Collectors the watchdog (watchdog.py) switched off and on again because n8n said they were on but
+-- their trigger had stopped: one row per try.
+CREATE TABLE IF NOT EXISTS collector_restarts (
+    id INTEGER PRIMARY KEY,
+    workflow_id TEXT NOT NULL,
+    label TEXT NOT NULL,   -- the mailbox it collects for (or the workflow's name when it has none)
+    at REAL NOT NULL,
+    error TEXT             -- NULL: n8n took it back; else why it would not start
+);
+CREATE INDEX IF NOT EXISTS collector_restarts_workflow ON collector_restarts(workflow_id, at);
 """
 NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on them go a month later
 # Added after the first release: an existing users table gets the column on start.
@@ -110,6 +120,7 @@ OAUTH_KINDS = ("gmail", "outlook")
 NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
 BACKUPS_KEPT = 50
+RESTARTS_SECONDS = 30 * 24 * 3600  # a restart is shown for a day; its row is kept a month
 
 
 @dataclass(frozen=True)
@@ -405,6 +416,23 @@ class Store:
     def backups(self, workflow_id: str) -> list[dict]:
         rows = self._run("SELECT at, body, by FROM n8n_backups WHERE workflow_id = ? ORDER BY id DESC", (workflow_id,))
         return [dict(row) for row in rows]
+
+    # collectors the watchdog restarted (watchdog.py)
+
+    def add_restart(self, workflow_id: str, label: str, now: float, error: str | None) -> None:
+        self._run("INSERT INTO collector_restarts (workflow_id, label, at, error) VALUES (?, ?, ?, ?)", (workflow_id, label, now, error))
+        self._run("DELETE FROM collector_restarts WHERE at < ?", (now - RESTARTS_SECONDS,))
+
+    def last_restart(self, workflow_id: str) -> dict | None:
+        """The collector's newest restart ({label, at, error}), or None."""
+        rows = self._run(
+            "SELECT label, at, error FROM collector_restarts WHERE workflow_id = ? ORDER BY at DESC, id DESC LIMIT 1", (workflow_id,)
+        )
+        return dict(rows[0]) if rows else None
+
+    def forget_restarts(self, workflow_id: str) -> None:
+        """An admin paused, resumed or removed the collector: what the watchdog did to it no longer counts."""
+        self._run("DELETE FROM collector_restarts WHERE workflow_id = ?", (workflow_id,))
 
     # the labels the AI sorts with (sorting.py); no row: the default preset
 

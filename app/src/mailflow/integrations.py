@@ -59,6 +59,7 @@ SCOPES_HINT = (
 )
 BUSY_WAIT = 1.0  # seconds between tries while n8n answers 409 (busy)
 BUSY_TRIES = 20
+RUN_PAGES = 5  # most pages of a workflow's runs read at once (50 each)
 
 
 class IntegrationError(Exception):
@@ -257,8 +258,8 @@ class N8nAdmin:
         body = {key: workflow[key] for key in ("name", "nodes", "connections", "settings")}
         await self._call("PUT", f"/workflows/{workflow['id']}", json=body)
 
-    async def set_active(self, workflow_id: str, active: bool) -> None:
-        await self._call("POST", f"/workflows/{workflow_id}/{'activate' if active else 'deactivate'}")
+    async def set_active(self, workflow_id: str, active: bool, busy_tries: int = 1) -> None:
+        await self._call("POST", f"/workflows/{workflow_id}/{'activate' if active else 'deactivate'}", busy_tries=busy_tries)
 
     async def delete_workflow(self, workflow_id: str) -> None:
         # Right after a deactivate, n8n 2.x answers 409 "still being unpublished" for a few seconds.
@@ -285,6 +286,28 @@ class N8nAdmin:
         if found is None:
             raise IntegrationError(f"The n8n workflow '{name}' was not found.", 502)
         return await self.workflow(found["id"])
+
+    async def runs(self, workflow_id: str, since: float) -> list[dict]:
+        """A workflow's runs that n8n kept, newest first and with their data, back to about `since`
+        (unix seconds), RUN_PAGES pages at most."""
+        items, cursor = [], None
+        for _ in range(RUN_PAGES):
+            params = {"workflowId": workflow_id, "includeData": "true", "limit": "50", **({"cursor": cursor} if cursor else {})}
+            body = await self._call("GET", "/executions", params=params)
+            page = body.get("data", [])
+            items.extend(page)
+            cursor = body.get("nextCursor")
+            if not cursor or not page or iso_seconds(page[-1].get("startedAt")) < since:
+                break
+        return items
+
+
+def iso_seconds(value) -> float:
+    """A time as n8n writes it (2026-12-02T21:01:05.123Z) in unix seconds; 0 when it is none."""
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except ValueError:
+        return 0.0
 
 
 # --- mailboxes ---------------------------------------------------------------------------------------

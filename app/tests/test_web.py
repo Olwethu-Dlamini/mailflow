@@ -427,3 +427,19 @@ def test_the_time_zone_defaults_to_mbabane_and_an_unknown_one_stops_start_up(mon
         monkeypatch.setenv("MAILFLOW_TIME_ZONE", wrong)
         with pytest.raises(SystemExit, match="MAILFLOW_TIME_ZONE"):
             config.from_env()
+
+
+def test_the_watchdog_looks_every_five_minutes_unless_set_and_zero_switches_it_off(monkeypatch):
+    from mailflow import config
+
+    for name, value in {"N8N_API_KEY": "k", "MAILFLOW_TABLE_ID": "t", "N8N_REPLY_SECRET": "s", "SITE_ORIGIN": ORIGIN,
+                        "TRUSTED_PROXY": "none"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("MAILFLOW_WATCHDOG_MINUTES", raising=False)
+    assert config.from_env().watchdog_minutes == 5
+    monkeypatch.setenv("MAILFLOW_WATCHDOG_MINUTES", "0")
+    assert config.from_env().watchdog_minutes == 0
+    for wrong in ("-1", "five", "2.5", "100000"):
+        monkeypatch.setenv("MAILFLOW_WATCHDOG_MINUTES", wrong)
+        with pytest.raises(SystemExit, match="MAILFLOW_WATCHDOG_MINUTES"):
+            config.from_env()

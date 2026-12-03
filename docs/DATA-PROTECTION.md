@@ -55,6 +55,10 @@ it keeps them is an n8n setting on your server, not a MailFlow one. Look at n8n'
 settings (for example `EXECUTIONS_DATA_SAVE_ON_SUCCESS` and `EXECUTIONS_DATA_MAX_AGE`) and set
 them to match your retention.
 
+MailFlow sets one workflow to keep its successful runs whatever those settings say: MailFlow · Errors,
+so the app can see when a mailbox's collector stopped and restart it. Those runs hold which workflow
+failed and n8n's error message, not the emails, and n8n deletes them with the rest of its run history.
+
 ### In the app: the SQLite file
 
 `/data/mailflow.db` in the app's Docker volume (`app/src/mailflow/store.py`):
@@ -70,6 +74,7 @@ them to match your retention.
 | `mailboxes` | SMTP settings for replies, with the SMTP password sealed with `MAILFLOW_SECRET_KEY` (Fernet). A copy of the database alone does not reveal the password |
 | `n8n_backups` | Copies of the n8n workflows the app changed (the last 50). These hold settings such as the Telegram chat id, not email text |
 | `sorting` | The labels the AI sorts with (Settings → Labels): topics, kinds of sender and priority rules as the admins wrote them, and who changed them last. No email text |
+| `collector_restarts` | When the app switched a stopped mailbox collector off and on again, and n8n's error if that failed. Kept 30 days. No email text |
 
 ### In the app's memory
 

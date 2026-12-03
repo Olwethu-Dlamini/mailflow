@@ -207,7 +207,10 @@ function healthLine() {
   const look = checks.filter((c) => c.state === "warn");
   const worst = bad.length ? "fail" : look.length ? "warn" : "ok";
   const first = bad[0] || look[0];
-  const headline = worst === "ok" ? "Everything is connected"
+  // Collectors the watchdog switched off and on in the last day: worth a word even when all is well.
+  const restarted = checks.filter((c) => c.title === "Restarted").map((c) => c.mailbox);
+  const headline = worst === "ok"
+    ? `Everything is connected${restarted.length ? ` · MailFlow restarted ${restarted.join(", ")} after a dropped connection` : ""}`
     : `${bad.length + look.length} ${bad.length + look.length === 1 ? "thing needs" : "things need"} a look: ${first.area} · ${first.title}`;
   const details = el("button", {
     type: "button", class: "btn small ghost", "aria-expanded": String(healthOpen),
@@ -269,16 +272,17 @@ function mailboxRow(box) {
   const signedIn = box.account ? SIGN_IN[box.kind] : null;  // made by MailFlow's Connect; a collector imported by hand has no account
   const replies = signedIn ? `Replies through ${signedIn[1]}` : box.smtp ? `Replies from ${box.smtp.from_address}`
     : box.replies === "gmail" ? "Replies through Gmail (n8n)" : "Replies off";
-  const state = box.workflow_id ? (box.active ? ["on", "Collecting"] : ["off", "Paused"]) : ["off", "Not collecting"];
+  const state = !box.workflow_id || box.stopped ? ["off", "Not collecting"] : box.active ? ["on", "Collecting"] : ["off", "Paused"];
   const seen = box.last_email ? `Last email ${showTime(box.last_email, fullTime)}`
     : settings.emails_known ? "No email in 30 days" : "Last email not known right now";
+  const restarted = box.restarted_at ? `Restarted ${showTime(box.restarted_at, clockTime)} after its connection dropped` : null;
   const open = (kind) => () => { panel = { kind, label: box.label }; renderSettings(); };
   return el("li", { class: "set-row" },
     el("span", { class: `dot ${colourOf(box.label)}`, "aria-hidden": "true" }),
     el("span", { class: "set-row-main" },
       el("b", { class: "mailbox-name", text: box.label }),
-      el("span", { class: "muted", text: [signedIn ? `Signed in as ${box.account}` : box.imap?.user, seen].filter(Boolean).join(" · ") })),
-    el("span", { class: `chip ${state[0]}`, text: state[1] }),
+      el("span", { class: "muted", text: [signedIn ? `Signed in as ${box.account}` : box.imap?.user, seen, restarted].filter(Boolean).join(" · ") })),
+    el("span", { class: `chip ${state[0]}`, text: state[1], title: box.stopped ? `n8n cannot start it: ${box.stopped}` : null }),
     el("span", { class: "set-row-meta muted", text: replies }),
     el("span", { class: "row-actions" },
       box.workflow_id ? el("button", {
