@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-03
+
 - **Mailboxes by signing in** (Settings → Mailboxes → Add mailbox): connect a Gmail (Google
   Workspace) or Microsoft 365 / outlook.com mailbox by signing in to it, with no password kept;
   replies leave from the mailbox itself. Reconnect after a password change; Remove also deletes its
