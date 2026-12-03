@@ -236,5 +236,5 @@ def test_connect_by_signing_in_is_offered_with_the_redirect_uri_to_register(page
     # The Gmail password form points to the sign-in instead of an app password.
     page.locator(".tile", has_text="Gmail").click()
     page.locator(".set-panel .note").get_by_role("button", name="Connect Google").click()
-    page.wait_for_selector(".connect-form")
-    assert page.evaluate("document.activeElement.name") == "label"
+    # The name field takes the focus on the next frame, once the form is on the page.
+    page.wait_for_function("() => document.activeElement?.name === 'label' && document.activeElement.closest('.connect-form')")
