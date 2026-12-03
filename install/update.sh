@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 [ -e .env ] || { echo "update.sh: MailFlow is not installed here; run ./install.sh" >&2; exit 1; }
 
 version=${1:-latest}
+version=${version#v}  # the release v1.2.0 is the image 1.2.0
 stamp=$(date +%Y%m%d-%H%M%S)
 mkdir -p backups
 chmod 700 backups
