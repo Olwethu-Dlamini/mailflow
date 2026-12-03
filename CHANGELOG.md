@@ -4,6 +4,9 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.2.1 - 2026-12-03
+
+- A one-page overview of how MailFlow works: [docs/system-design.html](docs/system-design.html).
 - **Stuck collectors are restarted**: when n8n reports a mailbox's collector as on but its trigger
   stopped (for example after the IMAP server dropped the connection), MailFlow switches it off and
   on again, with longer waits if it keeps stopping. Settings shows "Restarted HH:MM after its
