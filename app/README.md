@@ -13,7 +13,7 @@ browser ──https──▶ Cloudflare ──tunnel──▶ srv1 Caddy ──�
 |---|---|
 | Accounts and sessions | SQLite in the `mailflow_data` volume (`/data/mailflow.db`) |
 | Emails | n8n data table, read and updated through n8n's API (key in `.env`, never sent to the browser) |
-| Replies | Gmail: `POST http://n8n:5678/webhook/mailflow/reply` with header `X-MailFlow-Secret` (n8n credential `MailFlow app secret`). A mailbox with SMTP set up: sent by the app |
+| Replies | Gmail: `POST http://n8n:5678/webhook/mailflow/reply` with header `X-MailFlow-Secret` (n8n credential `MailFlow app secret`). A mailbox connected by signing in (Google, Microsoft): its own reply workflow, `POST …/webhook/mailflow/reply/<hash of its name>`, same header. A mailbox with SMTP set up: sent by the app |
 | Settings | n8n's public API (credentials, workflows); SMTP passwords sealed in SQLite with `MAILFLOW_SECRET_KEY` |
 
 ## The page
@@ -405,7 +405,9 @@ next to an n8n that already runs (as on `ai`):
    | `MAILFLOW_CDN` | no | The network service pages pass through, named on `/privacy` (this compose file sets `Cloudflare`; empty elsewhere: not named) |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
-   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google": both or neither |
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google", and "Connect Google" for Gmail mailboxes ([docs/MAILBOX-SIGN-IN.md](../docs/MAILBOX-SIGN-IN.md)): both or neither |
+   | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | no | "Connect Microsoft 365" for Microsoft 365 / outlook.com mailboxes: both or neither |
+   | `MICROSOFT_TENANT` | no | `common` (default: organisations and personal accounts), `organizations`, or one organisation's tenant id |
    | `MAILFLOW_SECRET_KEY` | no | Made by the deploy script on the first deploy; keep it |
 
 3. **Deploy.** Run [`deploy/ai-deploy.sh`](deploy/ai-deploy.sh) with `sudo` from your own account

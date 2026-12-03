@@ -2,6 +2,8 @@
 
 - A mailbox: an IMAP credential and a collector workflow built like the hand-made ones (IMAP trigger →
   "MailFlow shape" → Process email), switched on. Paused, resumed, and (if the app made it) removed.
+  Or, connected by signing in (oauth.py): a Gmail or Microsoft credential holding the sign-in, a
+  collector with the Gmail or Outlook trigger, and the mailbox's own reply workflow.
 - The AI model that sorts the emails: the language model attached to "Sort with AI" in Process email
   is swapped for another provider's, with its API key as a new n8n credential.
 - The Telegram alerts: the bot and chat of the Telegram nodes in Process email and Errors.
@@ -13,12 +15,13 @@ database (store.backup_workflow), so a bad change can be undone by hand.
 
 import asyncio
 import copy
+import hashlib
 import logging
 import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 import httpx
 
@@ -33,7 +36,18 @@ CLEANUP_NAME = "MailFlow · Cleanup"
 SORT_NODE = "Sort with AI"
 MODEL_NODE = "AI model"
 IMAP_TRIGGER = "n8n-nodes-base.emailReadImap"
+GMAIL_TRIGGER = "n8n-nodes-base.gmailTrigger"
+OUTLOOK_TRIGGER = "n8n-nodes-base.microsoftOutlookTrigger"
+# A collector's trigger → the kind of mailbox it collects from (store.py: mailboxes.kind).
+TRIGGER_KINDS = {IMAP_TRIGGER: "imap", GMAIL_TRIGGER: "gmail", OUTLOOK_TRIGGER: "outlook"}
 RUN_WORKFLOW = "n8n-nodes-base.executeWorkflow"
+WEBHOOK = "n8n-nodes-base.webhook"
+DATA_TABLE = "n8n-nodes-base.dataTable"
+IF = "n8n-nodes-base.if"
+GMAIL = "n8n-nodes-base.gmail"
+HTTP_REQUEST = "n8n-nodes-base.httpRequest"
+RESPOND = "n8n-nodes-base.respondToWebhook"
+GRAPH = "https://graph.microsoft.com/v1.0/me/messages"
 SET = "n8n-nodes-base.set"
 TELEGRAM = "n8n-nodes-base.telegram"
 # A mailbox's name in the list: what the collector writes in the "mailbox" column.
@@ -261,6 +275,11 @@ class N8nAdmin:
     async def delete_credential(self, credential_id: str) -> None:
         await self._call("DELETE", f"/credentials/{credential_id}")
 
+    async def update_credential(self, credential_id: str, data: dict) -> None:
+        """Change only the fields in `data`. Always a partial update: without isPartialData n8n replaces
+        the whole credential, and a token or setting not sent again is lost."""
+        await self._call("PATCH", f"/credentials/{credential_id}", json={"isPartialData": True, "data": data})
+
     async def by_name(self, name: str) -> dict:
         found = next((w for w in await self.workflows() if w.get("name") == name), None)
         if found is None:
@@ -277,9 +296,10 @@ def _target(node: dict) -> str:
 
 
 def collector_label(workflow: dict, process_id: str) -> str | None:
-    """The mailbox a workflow collects for, if it is a MailFlow collector (IMAP → Process email)."""
+    """The mailbox a workflow collects for, if it is a MailFlow collector (IMAP, Gmail or Outlook
+    trigger → Process email)."""
     nodes = workflow.get("nodes", [])
-    if not any(n.get("type") == IMAP_TRIGGER for n in nodes):
+    if not any(n.get("type") in TRIGGER_KINDS for n in nodes):
         return None
     if not any(n.get("type") == RUN_WORKFLOW and _target(n) == process_id for n in nodes):
         return None
@@ -289,6 +309,11 @@ def collector_label(workflow: dict, process_id: str) -> str | None:
                 if field.get("name") == "mailbox":
                     return str(field.get("value", ""))
     return None
+
+
+def collector_kind(workflow: dict) -> str:
+    """imap, gmail or outlook: what a collector's trigger reads (imap for none)."""
+    return next((TRIGGER_KINDS[n["type"]] for n in workflow.get("nodes", []) if n.get("type") in TRIGGER_KINDS), "imap")
 
 
 def imap_credential(workflow: dict) -> dict:
@@ -314,56 +339,59 @@ def _field(name: str, value: str) -> dict:
     return {"id": str(uuid.uuid4()), "name": name, "value": value, "type": "string"}
 
 
-def collector_workflow(label: str, credential: dict, process_id: str, errors_id: str, since: date) -> dict:
-    """A collector like the hand-made ones: new mail in INBOX since `since`, shaped, then sorted."""
-    trigger, shape, run = f"New {label} email", "MailFlow shape", "Process email"
-    body = (
-        "={{ ($json.text || String($json.html || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')"
-        ".replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ') || '').slice(0, 4000) }}"
-    )
-    first = "$json.from && $json.from.value && $json.from.value[0]"
+def _shape(label: str, source: str, fields: dict[str, str]) -> list[dict]:
+    """The "MailFlow shape" fields Process email takes, in its order."""
+    return [
+        _field("message_id", fields["message_id"]),
+        _field("mailbox", label),
+        _field("source", source),
+        *(_field(name, fields[name]) for name in ("from_name", "from_address", "subject", "received_at", "body")),
+    ]
+
+
+_TEXT = ".replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ')"  # HTML → plain text
+_FIRST = "$json.from && $json.from.value && $json.from.value[0]"
+# Every sender-chosen header is cut to a sane length (only the body was), and a Date in the future
+# (or one that is no date) becomes the time it arrived. The IMAP node and the Gmail Trigger (simple:
+# off) both hand over the email as mailparser reads it, so they share these.
+PARSED = {
+    "message_id": "={{ String($json.messageId || ('<' + $json.date + '|' + $json.subject + '>')).slice(0, 998) }}",
+    "from_name": f"={{{{ String(({_FIRST} && $json.from.value[0].name) || '').slice(0, 200) }}}}",
+    "from_address": f"={{{{ String(({_FIRST} && $json.from.value[0].address) || '').slice(0, 320) }}}}",
+    "subject": "={{ String($json.subject || '(no subject)').slice(0, 500) }}",
+    "received_at": "={{ $json.date && new Date($json.date) <= new Date() ? new Date($json.date).toISOString() : $now.toISO() }}",
+    "body": f"={{{{ ($json.text || String($json.html || ''){_TEXT} || '').slice(0, 4000) }}}}",
+}
+_SENDER = "$json.from && $json.from.emailAddress"
+# The Outlook Trigger hands over Graph's message: the RFC Message-ID is internetMessageId (what
+# Process email keeps and the reply looks up), the body HTML unless the message is plain text.
+GRAPH_MESSAGE = {
+    "message_id": "={{ String($json.internetMessageId || ('<' + $json.receivedDateTime + '|' + $json.subject + '>')).slice(0, 998) }}",
+    "from_name": f"={{{{ String(({_SENDER} && $json.from.emailAddress.name) || '').slice(0, 200) }}}}",
+    "from_address": f"={{{{ String(({_SENDER} && $json.from.emailAddress.address) || '').slice(0, 320) }}}}",
+    "subject": "={{ String($json.subject || '(no subject)').slice(0, 500) }}",
+    "received_at": "={{ $json.receivedDateTime ? new Date($json.receivedDateTime).toISOString() : $now.toISO() }}",
+    "body": (
+        "={{ (($json.body && $json.body.contentType === 'text') ? String($json.body.content || '')"
+        f" : String(($json.body && $json.body.content) || ''){_TEXT}).slice(0, 4000) }}}}"
+    ),
+}
+
+
+def _collector(name: str, trigger: dict, label: str, source: str, fields: dict, process_id: str, errors_id: str) -> dict:
+    shape, run = "MailFlow shape", "Process email"
     return {
-        "name": f"MailFlow · From {label} (IMAP)",
+        "name": name,
         "settings": {"executionOrder": "v1", "errorWorkflow": errors_id},
         "nodes": [
-            {
-                "id": str(uuid.uuid4()),
-                "name": trigger,
-                "type": IMAP_TRIGGER,
-                "typeVersion": 2.2,
-                "position": [0, 0],
-                "parameters": {
-                    "mailbox": "INBOX",
-                    "postProcessAction": "nothing",
-                    "downloadAttachments": False,
-                    "format": "resolved",
-                    "options": {"customEmailConfig": _sent_since(since), "trackLastMessageId": True},
-                },
-                "credentials": {"imap": {"id": credential["id"], "name": credential["name"]}},
-            },
+            {"id": str(uuid.uuid4()), "position": [0, 0], **trigger},
             {
                 "id": str(uuid.uuid4()),
                 "name": shape,
                 "type": SET,
                 "typeVersion": 3.4,
                 "position": [240, 0],
-                "parameters": {
-                    "assignments": {
-                        "assignments": [
-                            # Every sender-chosen header is cut to a sane length (only the body was),
-                            # and a Date in the future (or one that is no date) becomes the time it arrived.
-                            _field("message_id", "={{ String($json.messageId || ('<' + $json.date + '|' + $json.subject + '>')).slice(0, 998) }}"),
-                            _field("mailbox", label),
-                            _field("source", "imap"),
-                            _field("from_name", f"={{{{ String(({first} && $json.from.value[0].name) || '').slice(0, 200) }}}}"),
-                            _field("from_address", f"={{{{ String(({first} && $json.from.value[0].address) || '').slice(0, 320) }}}}"),
-                            _field("subject", "={{ String($json.subject || '(no subject)').slice(0, 500) }}"),
-                            _field("received_at", "={{ $json.date && new Date($json.date) <= new Date() ? new Date($json.date).toISOString() : $now.toISO() }}"),
-                            _field("body", body),
-                        ]
-                    },
-                    "options": {},
-                },
+                "parameters": {"assignments": {"assignments": _shape(label, source, fields)}, "options": {}},
             },
             {
                 "id": str(uuid.uuid4()),
@@ -375,8 +403,183 @@ def collector_workflow(label: str, credential: dict, process_id: str, errors_id:
             },
         ],
         "connections": {
-            trigger: {"main": [[{"node": shape, "type": "main", "index": 0}]]},
+            trigger["name"]: {"main": [[{"node": shape, "type": "main", "index": 0}]]},
             shape: {"main": [[{"node": run, "type": "main", "index": 0}]]},
+        },
+    }
+
+
+def collector_workflow(label: str, credential: dict, process_id: str, errors_id: str, since: date) -> dict:
+    """A collector like the hand-made ones: new mail in INBOX since `since`, shaped, then sorted."""
+    trigger = {
+        "name": f"New {label} email",
+        "type": IMAP_TRIGGER,
+        "typeVersion": 2.2,
+        "parameters": {
+            "mailbox": "INBOX",
+            "postProcessAction": "nothing",
+            "downloadAttachments": False,
+            "format": "resolved",
+            "options": {"customEmailConfig": _sent_since(since), "trackLastMessageId": True},
+        },
+        "credentials": {"imap": {"id": credential["id"], "name": credential["name"]}},
+    }
+    return _collector(f"MailFlow · From {label} (IMAP)", trigger, label, "imap", PARSED, process_id, errors_id)
+
+
+def signed_in_collector(kind: str, label: str, credential: dict, process_id: str, errors_id: str, since: datetime) -> dict:
+    """A collector for a mailbox connected by signing in (kind gmail or outlook): its inbox, read and
+    unread, polled every minute from `since` on (the trigger's saved cursor; without it n8n would
+    start at the moment it is switched on)."""
+    name = f"New {label} email"
+    every_minute = {"item": [{"mode": "everyMinute"}]}
+    if kind == "gmail":
+        trigger = {
+            "name": name,
+            "type": GMAIL_TRIGGER,
+            "typeVersion": 1.4,
+            # simple: off, or the trigger reads no body, Date or Message-ID.
+            "parameters": {"pollTimes": every_minute, "simple": False, "maxResults": 50,
+                           "filters": {"labelIds": ["INBOX"], "readStatus": "both"}, "options": {}},
+            "credentials": {"gmailOAuth2": {"id": credential["id"], "name": credential["name"]}},
+        }
+        cursor = {name: {"lastTimeChecked": int(since.timestamp())}}  # one entry per trigger name, in seconds
+        workflow = _collector(f"MailFlow · From {label} (Gmail)", trigger, label, "gmail", PARSED, process_id, errors_id)
+    else:
+        trigger = {
+            "name": name,
+            "type": OUTLOOK_TRIGGER,
+            "typeVersion": 1,
+            # output "fields": the default ("simple") drops the sender's name, the date and most of the body.
+            "parameters": {"pollTimes": every_minute, "output": "fields",
+                           "fields": ["id", "internetMessageId", "conversationId", "subject", "from", "receivedDateTime", "body"],
+                           "filters": {"foldersToInclude": ["inbox"]}, "options": {}},
+            "credentials": {"microsoftOutlookOAuth2Api": {"id": credential["id"], "name": credential["name"]}},
+        }
+        cursor = {"lastTimeChecked": since.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        workflow = _collector(f"MailFlow · From {label} (Microsoft 365)", trigger, label, "outlook", GRAPH_MESSAGE, process_id, errors_id)
+    return {**workflow, "staticData": {f"node:{name}": cursor}}
+
+
+def reply_path(label: str) -> str:
+    """The webhook path of a signed-in mailbox's reply workflow: one per mailbox, a fixed shape for any label."""
+    return "mailflow/reply/" + hashlib.sha256(label.encode()).hexdigest()[:24]
+
+
+def reply_secret_credential(workflow: dict) -> dict:
+    """The Header Auth credential ({id, name}) MailFlow · Reply's webhook checks the app's secret with, or {}."""
+    hook = next((n for n in workflow.get("nodes", []) if n.get("type") == WEBHOOK), {})
+    return (hook.get("credentials") or {}).get("httpHeaderAuth", {})
+
+
+def _node(name: str, kind: str, version: float, position: list[int], parameters: dict, **more) -> dict:
+    return {"id": str(uuid.uuid4()), "name": name, "type": kind, "typeVersion": version, "position": position, "parameters": parameters, **more}
+
+
+def _condition(left: str, operation: str, right: str = "", single: bool = False) -> dict:
+    operator = {"type": "string", "operation": operation, **({"singleValue": True} if single else {})}
+    return {"id": str(uuid.uuid4()), "leftValue": left, "rightValue": right, "operator": operator}
+
+
+def _if(name: str, position: list[int], *conditions: dict) -> dict:
+    options = {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2}
+    return _node(name, IF, 2.2, position, {"conditions": {"options": options, "conditions": list(conditions), "combinator": "and"}, "options": {}})
+
+
+def _respond(name: str, result: str, position: list[int]) -> dict:
+    return _node(name, RESPOND, 1.1, position, {"respondWith": "json", "responseBody": f'{{"result":"{result}"}}', "options": {}})
+
+
+def _table(table_id: str) -> dict:
+    return {"__rl": True, "value": table_id, "mode": "list", "cachedResultName": "MailFlow emails"}
+
+
+def _link(*names: str | None) -> dict:
+    """Main connections: each output of a node (in order) to the node named, None for none."""
+    return {"main": [[{"node": name, "type": "main", "index": 0}] if name else [] for name in names]}
+
+
+def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_id: str, errors_id: str) -> dict:
+    """The reply workflow of one mailbox connected by signing in (a node's credential is fixed, so each
+    mailbox has its own). Like MailFlow · Reply: the app posts {id: Message-ID, text} with its secret;
+    the email is looked up in the data table (only one of this mailbox), found in the mailbox by its
+    Message-ID, answered in its conversation, set to waiting; the answer is sent, cannot or not_found.
+    Outlook answers through Graph with Mail.Read + Mail.Send only (n8n's Outlook node would need Mail.ReadWrite)."""
+    text = "$('Reply webhook').first().json.body.text"
+    nodes = [
+        _node("Reply webhook", WEBHOOK, 2, [0, 0], {
+            "httpMethod": "POST", "path": reply_path(label), "authentication": "headerAuth", "responseMode": "responseNode", "options": {},
+        }, webhookId=str(uuid.uuid4()), credentials={"httpHeaderAuth": {"id": secret["id"], "name": secret["name"]}}),
+        _node("Get email", DATA_TABLE, 1.1, [220, 0], {
+            "resource": "row", "dataTableId": _table(table_id), "operation": "get", "matchType": "allConditions",
+            "filters": {"conditions": [{"keyName": "message_id", "condition": "eq", "keyValue": "={{ $json.body.id }}"}]},
+            "returnAll": False, "limit": 1,
+        }, alwaysOutputData=True),
+        _if("Can reply?", [440, 0],
+            _condition("={{ $json.mailbox }}", "equals", label),
+            _condition(f"={{{{ ({text} || '').trim() }}}}", "notEmpty", single=True),
+            _condition("={{ String($json.message_id || '') }}", "regex", "^<[^<>\\s]+@[^<>\\s]+>$")),
+    ]
+    if kind == "gmail":
+        gmail = {"gmailOAuth2": {"id": credential["id"], "name": credential["name"]}}
+        sender = " from:' + String($json.from_address).replace(/[\\s\"()<>]/g, '')"
+        nodes += [
+            _node("Find in mailbox", GMAIL, 2.1, [660, -80], {
+                "resource": "message", "operation": "getAll", "returnAll": False, "limit": 1, "simple": True,
+                "filters": {"q": f"={{{{ 'rfc822msgid:' + String($json.message_id).replace(/^<|>$/g, '') + ($json.from_address ? '{sender} : '') }}}}"},
+            }, webhookId=str(uuid.uuid4()), alwaysOutputData=True, credentials=gmail),
+            _if("Found?", [880, -80], _condition("={{ $json.id }}", "notEmpty", single=True)),
+            _node("Send reply", GMAIL, 2.1, [1100, -160], {
+                "resource": "message", "operation": "reply", "messageId": "={{ $json.id }}", "emailType": "text",
+                "message": f"={{{{ {text} }}}}", "options": {"appendAttribution": False},
+            }, webhookId=str(uuid.uuid4()), credentials=gmail),
+        ]
+    else:
+        graph = {"authentication": "predefinedCredentialType", "nodeCredentialType": "microsoftOutlookOAuth2Api"}
+        outlook = {"microsoftOutlookOAuth2Api": {"id": credential["id"], "name": credential["name"]}}
+        escaped = f"String({text}).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\r?\\n/g, '<br>')"
+        nodes += [
+            _node("Find in mailbox", HTTP_REQUEST, 4.2, [660, -80], {
+                "method": "GET", "url": GRAPH, **graph, "sendQuery": True,
+                "queryParameters": {"parameters": [
+                    {"name": "$filter", "value": "={{ \"internetMessageId eq '\" + String($json.message_id).replace(/'/g, \"''\") + \"'\" }}"},
+                    {"name": "$select", "value": "id"},
+                    {"name": "$top", "value": "1"},
+                ]},
+                "options": {},
+            }, alwaysOutputData=True, credentials=outlook),
+            _if("Found?", [880, -80], _condition("={{ ($json.value && $json.value[0] && $json.value[0].id) || '' }}", "notEmpty", single=True)),
+            # Graph answers 202 with no body: alwaysOutputData lets the row be set to waiting after it.
+            _node("Send reply", HTTP_REQUEST, 4.2, [1100, -160], {
+                "method": "POST", "url": f"={{{{ '{GRAPH}/' + encodeURIComponent($json.value[0].id) + '/reply' }}}}", **graph,
+                "sendBody": True, "specifyBody": "json", "jsonBody": f"={{{{ JSON.stringify({{ comment: {escaped} }}) }}}}", "options": {},
+            }, alwaysOutputData=True, credentials=outlook),
+        ]
+    nodes += [
+        _node("Set waiting", DATA_TABLE, 1.1, [1320, -160], {
+            "resource": "row", "dataTableId": _table(table_id), "operation": "update", "matchType": "allConditions",
+            "filters": {"conditions": [{"keyName": "message_id", "condition": "eq", "keyValue": "={{ $('Reply webhook').first().json.body.id }}"}]},
+            "columns": {"mappingMode": "defineBelow", "value": {"status": "waiting"}, "matchingColumns": [], "schema": [
+                {"id": "status", "displayName": "status", "required": False, "defaultMatch": False, "display": True, "type": "string", "canBeUsedToMatch": True},
+            ]},
+            "options": {},
+        }, alwaysOutputData=True),
+        _respond("Respond sent", "sent", [1540, -160]),
+        _respond("Respond cannot", "cannot", [660, 140]),
+        _respond("Respond not found", "not_found", [1100, 40]),
+    ]
+    return {
+        "name": f"MailFlow · Reply from {label}",
+        "settings": {"executionOrder": "v1", "errorWorkflow": errors_id},
+        "nodes": nodes,
+        "connections": {
+            "Reply webhook": _link("Get email"),
+            "Get email": _link("Can reply?"),
+            "Can reply?": _link("Find in mailbox", "Respond cannot"),
+            "Find in mailbox": _link("Found?"),
+            "Found?": _link("Send reply", "Respond not found"),
+            "Send reply": _link("Set waiting"),
+            "Set waiting": _link("Respond sent"),
         },
     }
 

@@ -1,0 +1,146 @@
+{
+  "name": "MailFlow · From support@ (Gmail)",
+  "nodes": [
+    {
+      "id": "a7934eb0-b169-5fca-8a0d-2f51dc428b52",
+      "position": [
+        0,
+        0
+      ],
+      "name": "New support@ email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "maxResults": 50,
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ],
+          "readStatus": "both"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "MailFlow · support@ (Google)"
+        }
+      }
+    },
+    {
+      "id": "655c2317-3693-5aa8-9b24-04195dc6a35f",
+      "name": "MailFlow shape",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4ce99655-4c10-5a5f-b846-3077a3ef842d",
+              "name": "message_id",
+              "value": "={{ String($json.messageId || ('<' + $json.date + '|' + $json.subject + '>')).slice(0, 998) }}",
+              "type": "string"
+            },
+            {
+              "id": "c04ee81f-1efe-5357-814e-51900578d5d1",
+              "name": "mailbox",
+              "value": "support@",
+              "type": "string"
+            },
+            {
+              "id": "f6dfece6-ae74-584a-9922-d203ae774bb9",
+              "name": "source",
+              "value": "gmail",
+              "type": "string"
+            },
+            {
+              "id": "a2e8d9f0-ac53-531b-a1f9-2cbc4f987d1a",
+              "name": "from_name",
+              "value": "={{ String(($json.from && $json.from.value && $json.from.value[0] && $json.from.value[0].name) || '').slice(0, 200) }}",
+              "type": "string"
+            },
+            {
+              "id": "23038603-57a6-5089-8831-51ec1502704f",
+              "name": "from_address",
+              "value": "={{ String(($json.from && $json.from.value && $json.from.value[0] && $json.from.value[0].address) || '').slice(0, 320) }}",
+              "type": "string"
+            },
+            {
+              "id": "b5194e52-7990-579f-b0be-0177cce283b5",
+              "name": "subject",
+              "value": "={{ String($json.subject || '(no subject)').slice(0, 500) }}",
+              "type": "string"
+            },
+            {
+              "id": "cd0cee94-ff1b-5ae3-95fa-296a2d53925d",
+              "name": "received_at",
+              "value": "={{ $json.date && new Date($json.date) <= new Date() ? new Date($json.date).toISOString() : $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "17e309c9-9940-59d9-81c1-ac387074184d",
+              "name": "body",
+              "value": "={{ ($json.text || String($json.html || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ') || '').slice(0, 4000) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "38c9ad9f-3fee-5508-acb8-3179107e9f55",
+      "name": "Process email",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": "PROCESS_EMAIL_WORKFLOW_ID",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "New support@ email": {
+      "main": [
+        [
+          {
+            "node": "MailFlow shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MailFlow shape": {
+      "main": [
+        [
+          {
+            "node": "Process email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "ERRORS_WORKFLOW_ID"
+  }
+}

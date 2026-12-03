@@ -13,6 +13,10 @@ credential (password, key, token) is ever exported.
 | `errors.json` | MailFlow · Errors | Telegram message when any MailFlow workflow fails |
 | `cleanup.json` | MailFlow · Cleanup | Every night at 02:00, deletes rows older than 90 days |
 | `collector-gmail-imap.json` | MailFlow · From Gmail (IMAP) | An example collector; usually you add mailboxes from the app instead (Settings → Mailboxes) |
+| `collector-gmail-api.json` | MailFlow · From support@ (Gmail) | What the app builds for a Gmail mailbox connected by signing in ([docs/MAILBOX-SIGN-IN.md](../docs/MAILBOX-SIGN-IN.md)): Gmail Trigger → MailFlow shape → Process email |
+| `collector-outlook.json` | MailFlow · From support@ (Microsoft 365) | The same for a Microsoft 365 / outlook.com mailbox: Outlook Trigger |
+| `reply-gmail-mailbox.json` | MailFlow · Reply from support@ | That Gmail mailbox's own reply webhook (like `reply.json`, with its own credential and path) |
+| `reply-outlook.json` | MailFlow · Reply from support@ | That Microsoft mailbox's reply webhook: finds the email in Graph by its Message-ID and answers it (Mail.Read, Mail.Send) |
 
 ## Setting up a new n8n (version 2.x)
 
@@ -53,6 +57,9 @@ be public, and commit:
 ```bash
 N8N_URL=http://ai:5678 N8N_API_KEY=… MAILFLOW_TABLE_ID=… python3 tools/export_n8n.py
 ```
+
+The four signed-in mailbox files are not exported from n8n but written from the app's builders
+(`integrations.py`), so they change with the app: `uv run --project app python tools/export_n8n.py --templates`.
 
 ## From P1, P2, P3 to High, Medium, Low
 

@@ -4,6 +4,12 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Mailboxes by signing in** (Settings → Mailboxes → Add mailbox): connect a Gmail (Google
+  Workspace) or Microsoft 365 / outlook.com mailbox by signing in to it, with no password kept;
+  replies leave from the mailbox itself. Reconnect after a password change; Remove also deletes its
+  reply workflow and sign-in in n8n. Settings `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`,
+  `MICROSOFT_TENANT` (default `common`); Connect Google uses `GOOGLE_CLIENT_ID`/`SECRET`. Guide:
+  [docs/MAILBOX-SIGN-IN.md](docs/MAILBOX-SIGN-IN.md).
 - **Who sees which mailbox** (Settings → Team): an admin can limit a staff member to chosen
   mailboxes. They only see, count, open, change and answer mail from those mailboxes, and can only
   be given emails from them; mail from other mailboxes answers "not found". Everyone sees every

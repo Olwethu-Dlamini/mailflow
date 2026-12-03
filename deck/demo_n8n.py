@@ -22,6 +22,10 @@ GOOD_PASSWORD = "demo-password"
 GOOD_TOKEN = "123456789:demo-token-demo-token-demo-token-0000"
 CATALOGUE_UP = True  # False: OpenRouter's model list answers 503
 WORKFLOW_FIELDS = {"name", "nodes", "connections", "settings"}
+NEW_WORKFLOW_FIELDS = WORKFLOW_FIELDS | {"staticData"}  # a new workflow may also bring its triggers' saved state
+# What every OAuth2 credential takes (n8n adds oauthTokenData to each type that extends oAuth2Api).
+OAUTH = {"serverUrl", "clientId", "clientSecret", "sendAdditionalBodyProperties", "additionalBodyProperties",
+         "allowedHttpRequestDomains", "allowedDomains", "oauthTokenData", "customScopes", "customScopesNotice", "enabledScopes"}
 # Every AI credential may also name the domains it is allowed to call.
 DOMAINS = {"allowedDomains", "allowedHttpRequestDomains"}
 # credential type → (required fields, allowed fields), from GET /api/v1/credentials/schema/{type}
@@ -37,6 +41,9 @@ SCHEMAS = {
     "groqApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
     "deepSeekApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
     "xAiApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
+    "httpHeaderAuth": ({"name", "value"}, {"name", "value"}),
+    "gmailOAuth2": (set(), OAUTH),
+    "microsoftOutlookOAuth2Api": (set(), OAUTH | {"authUrl", "accessTokenUrl", "clientCredentialType", "privateKey", "certificate", "graphApiBaseUrl"}),
 }
 # Each provider's own model list for GOOD_KEY (Gemini's is answered in its own shape).
 PROVIDER_MODELS = {
@@ -125,6 +132,7 @@ class FakeN8n:
             "cred-hello": {"name": "MailFlow · hello@ IMAP", "type": "imap", "data": {}},
             "cred-sponsors": {"name": "MailFlow · sponsors@ IMAP", "type": "imap", "data": {}},
             "cred-press": {"name": "MailFlow · press@ IMAP", "type": "imap", "data": {}},
+            "cred-secret": {"name": "MailFlow app secret", "type": "httpHeaderAuth", "data": {"name": "X-MailFlow-Secret", "value": "demo"}},
         }
         model = {"name": "Ollama Chat Model", "type": "@n8n/n8n-nodes-langchain.lmChatOllama", "typeVersion": 1,
                  "position": [300, 200], "parameters": {"model": "mistral:latest", "options": {"temperature": 0}},
@@ -142,8 +150,11 @@ class FakeN8n:
             "coll-hello": _collector("coll-hello", "hello@", {"id": "cred-hello", "name": "MailFlow · hello@ IMAP"}),
             "coll-sponsors": _collector("coll-sponsors", "sponsors@", {"id": "cred-sponsors", "name": "MailFlow · sponsors@ IMAP"}),
             "coll-press": _collector("coll-press", "press@", {"id": "cred-press", "name": "MailFlow · press@ IMAP"}),
-            "reply0000000001": {"id": "reply0000000001", "name": "MailFlow · Reply", "active": True,
-                                "settings": {"executionOrder": "v1"}, "nodes": [], "connections": {}},
+            "reply0000000001": {"id": "reply0000000001", "name": "MailFlow · Reply", "active": True, "settings": {"executionOrder": "v1"},
+                                "nodes": [{"name": "Reply webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2,
+                                           "parameters": {"path": "mailflow/reply", "authentication": "headerAuth"},
+                                           "credentials": {"httpHeaderAuth": {"id": "cred-secret", "name": "MailFlow app secret"}}}],
+                                "connections": {}},
             "clean0000000001": {"id": "clean0000000001", "name": "MailFlow · Cleanup", "active": True,
                                 "settings": {"executionOrder": "v1"}, "nodes": [], "connections": {}},
         }
@@ -177,7 +188,7 @@ class FakeN8n:
         if method == "GET" and not rest:
             return self._answer(200, {"data": copy.deepcopy(list(self.workflows.values())), "nextCursor": None})
         if method == "POST" and not rest:
-            if set(body) - WORKFLOW_FIELDS:
+            if set(body) - NEW_WORKFLOW_FIELDS:
                 return self._answer(400, {"message": "request/body must NOT have additional properties"})
             workflow_id = next(self._ids)
             self.workflows[workflow_id] = {**copy.deepcopy(body), "id": workflow_id, "active": False}
@@ -217,6 +228,15 @@ class FakeN8n:
             credential_id = next(self._ids)
             self.credentials[credential_id] = {"name": body["name"], "type": body["type"], "data": data}
             return self._answer(200, {"id": credential_id, "name": body["name"], "type": body["type"]})
+        if method == "PATCH" and rest and rest[0] in self.credentials:
+            credential = self.credentials[rest[0]]
+            data = body.get("data", {})
+            _, allowed = SCHEMAS[credential["type"]]
+            if set(data) - allowed:
+                return self._answer(400, {"message": "request.body.data does not match the credential's schema"})
+            # Like n8n: without isPartialData the data sent replaces all of it (a token not sent again is lost).
+            credential["data"] = {**credential["data"], **data} if body.get("isPartialData") else data
+            return self._answer(200, {"id": rest[0], "name": credential["name"], "type": credential["type"]})
         if method == "DELETE" and rest and rest[0] in self.credentials:
             return self._answer(200, self.credentials.pop(rest[0]))
         return self._answer(404, {"message": "Not Found"})

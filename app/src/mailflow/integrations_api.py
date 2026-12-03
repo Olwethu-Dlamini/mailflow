@@ -4,6 +4,9 @@ with and the Telegram alerts.
 Each route checks what it can before it changes anything in n8n (the IMAP or SMTP sign-in, the AI
 key, the bot can write to the chat) and removes what it already made when a later step fails.
 Passwords and keys are never logged or sent back to the page.
+
+Mailboxes connected by signing in (Google, Microsoft) are made by web.py's /auth/mailbox routes with
+connect_signed_in / reconnect_signed_in below, once the provider has sent the admin back.
 """
 
 import asyncio
@@ -22,7 +25,8 @@ from . import mailer, sorting
 from .integrations import IntegrationError, N8nAdmin
 from .mailer import Smtp
 from .n8n import Engine, EngineDown
-from .store import Store, User
+from .oauth import Connected, MailboxSignIn
+from .store import OAUTH_KINDS, Store, User
 from .vault import Vault, VaultLocked
 
 log = logging.getLogger(__name__)
@@ -119,6 +123,131 @@ def _ago(seconds: float) -> str:
     return f"{int(hours // 24)} days ago"
 
 
+def mailbox_label(raw: str) -> str:
+    """A mailbox's name in MailFlow, as typed; IntegrationError when it is not one."""
+    label = raw.strip().lower()
+    if not ig.LABEL.fullmatch(label):
+        raise IntegrationError("A mailbox name is 1 to 32 lowercase letters, digits, or . _ - @ (like support@).")
+    return label
+
+
+def check_since(days: int) -> None:
+    if not 0 <= days <= MAX_SINCE_DAYS:
+        raise IntegrationError(f"Collect from today, or from up to {MAX_SINCE_DAYS} days back.")
+
+
+async def collectors(n8n: N8nAdmin) -> tuple[dict, dict[str, dict], list[dict]]:
+    """Process email, the collectors by mailbox, and every workflow."""
+    workflows = await n8n.workflows()
+    process = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
+    if process is None:
+        raise IntegrationError(f"The n8n workflow '{ig.PROCESS_NAME}' was not found.", 502)
+    found = {}
+    for workflow in workflows:
+        label = ig.collector_label(workflow, process["id"])
+        if label:
+            found[label] = workflow
+    return process, found, workflows
+
+
+def _taken(label: str, found: dict, store: Store) -> None:
+    if label in found or store.mailbox(label):
+        raise IntegrationError(f"There is already a mailbox called {label}.")
+
+
+async def label_free(n8n: N8nAdmin, store: Store, label: str) -> None:
+    """IntegrationError when a mailbox of that name collects already, or the app keeps one."""
+    _, found, _ = await collectors(n8n)
+    _taken(label, found, store)
+
+
+async def undo_mailbox(n8n: N8nAdmin, workflow_ids: list[str], credential_id: str) -> None:
+    """Remove what connecting a mailbox made, as far as n8n lets it; the credential only once no workflow uses it."""
+    for workflow_id in workflow_ids:
+        try:
+            await n8n.set_active(workflow_id, False)
+        except IntegrationError:
+            pass  # it may never have been switched on
+        try:
+            await n8n.delete_workflow(workflow_id)
+        except IntegrationError as error:
+            log.warning("a workflow the app could not finish setting up stayed in n8n (%s): %s", workflow_id, error)
+            return
+    try:
+        await n8n.delete_credential(credential_id)
+    except IntegrationError as error:
+        log.warning("an unused mailbox credential stayed in n8n (%s): %s", credential_id, error)
+
+
+async def connect_signed_in(
+    n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn, *, provider: str, label: str, since_days: int, connected: Connected, table_id: str,
+    admin_id: int, now: float,
+) -> None:
+    """A mailbox the admin just signed in to (oauth.Connected): its n8n credential with the tokens, a
+    collector and a reply workflow, both switched on, then kept in the app. Undone if a step fails."""
+    kind = sign_in.providers[provider].kind
+    process, found, workflows = await collectors(n8n)
+    _taken(label, found, store)  # again: another connect may have taken the name while the admin signed in
+    same = next((m for m in store.mailboxes().values() if m["kind"] == kind and m["account"] == connected.account), None)
+    if same:
+        raise IntegrationError(f"{connected.account} is already connected as {same['label']}.")
+    reply = next((w for w in workflows if w.get("name") == ig.REPLY_NAME), None)
+    secret = ig.reply_secret_credential(await n8n.workflow(reply["id"])) if reply else {}
+    if not secret:
+        raise IntegrationError(
+            f"The n8n workflow '{ig.REPLY_NAME}' (with the app's secret, Header Auth X-MailFlow-Secret) was not found; "
+            "the mailbox's own reply workflow uses the same secret.", 502)
+    errors = next((w for w in workflows if w.get("name") == ig.ERRORS_NAME), None)
+    day = datetime.fromtimestamp(now, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    credential = await n8n.create_credential(
+        f"MailFlow · {label} ({sign_in.providers[provider].name})", sign_in.providers[provider].credential_type,
+        sign_in.credential_data(provider, connected, now),
+    )
+    made: list[str] = []
+    try:
+        bodies = [
+            ig.signed_in_collector(kind, label, credential, process["id"], errors["id"] if errors else "", day - timedelta(days=since_days)),
+            ig.reply_workflow(kind, label, credential, secret, table_id, errors["id"] if errors else ""),
+        ]
+        for body in bodies:
+            if not errors:
+                del body["settings"]["errorWorkflow"]
+            made.append(await n8n.create_workflow(body))
+        for workflow_id in made:
+            await n8n.set_active(workflow_id, True)
+        store.save_oauth(label, kind, connected.account, made[0], credential["id"], made[1], admin_id, now)
+    except Exception:
+        await undo_mailbox(n8n, made, credential["id"])
+        raise
+
+
+async def reconnect_signed_in(n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn, *, provider: str, label: str, connected: Connected,
+                              admin_id: int, now: float) -> None:
+    """A new sign-in for a mailbox already connected (after a password change, or a revoked access):
+    the same account's new tokens go into its credential; nothing else changes."""
+    saved = store.mailbox(label)
+    if not saved or saved["kind"] != sign_in.providers[provider].kind or not saved.get("credential_id"):
+        raise IntegrationError(f"{label} is not a mailbox connected through {sign_in.providers[provider].name}.")
+    if saved["account"] != connected.account:
+        raise IntegrationError(
+            f"{label} is connected as {saved['account']}, but you signed in as {connected.account}. "
+            f"Sign in as {saved['account']}, or remove {label} and connect the other mailbox.")
+    await n8n.update_credential(saved["credential_id"], sign_in.credential_data(provider, connected, now))
+    store.touch_mailbox(label, admin_id, now)
+
+
+async def sync_sign_ins(n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn) -> None:
+    """At start: every signed-in mailbox's credential gets the client settings the server has now, so a
+    renewed client secret (or a changed Microsoft tenant) in the .env reaches n8n. Tokens stay as they are."""
+    providers = {p.kind: key for key, p in sign_in.providers.items()}
+    for saved in store.mailboxes().values():
+        if saved["kind"] in providers and saved.get("credential_id"):
+            try:
+                await n8n.update_credential(saved["credential_id"], sign_in.client_data(providers[saved["kind"]]))
+            except IntegrationError as error:
+                log.warning("the sign-in settings of %s could not be brought up to date in n8n: %s", saved["label"], error)
+
+
 def add_routes(
     app: FastAPI,
     *,
@@ -130,22 +259,14 @@ def add_routes(
     vault: Vault,
     clock: Callable[[], float],
     reply_mailboxes: list[str],
+    sign_in: MailboxSignIn | None = None,
 ) -> None:
-    """Add the /api/integrations routes; `reply_mailboxes` are those n8n's Reply workflow answers."""
+    """Add the /api/integrations routes; `reply_mailboxes` are those n8n's Reply workflow answers,
+    `sign_in` the providers mailboxes can be connected through by signing in (None: none)."""
     catalogue = ig.ModelCatalogue(outside)
 
     async def _collectors() -> tuple[dict, dict[str, dict], list[dict]]:
-        """Process email, the collectors by mailbox, and every workflow."""
-        workflows = await n8n.workflows()
-        process = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
-        if process is None:
-            raise IntegrationError(f"The n8n workflow '{ig.PROCESS_NAME}' was not found.", 502)
-        found = {}
-        for workflow in workflows:
-            label = ig.collector_label(workflow, process["id"])
-            if label:
-                found[label] = workflow
-        return process, found, workflows
+        return await collectors(n8n)
 
     async def _last_emails() -> dict[str, str] | None:
         """When each mailbox's newest email in the list arrived (the emails table, not n8n's run
@@ -162,8 +283,11 @@ def add_routes(
     def _mailbox_json(label: str, workflow: dict | None, last_email: str | None = None) -> dict:
         saved = store.mailbox(label)
         smtp = _smtp_public(saved)
+        kind = saved["kind"] if saved else ig.collector_kind(workflow or {})
         return {
             "label": label,
+            "kind": kind,  # imap, or gmail / outlook: connected by signing in
+            "account": saved.get("account") if saved else None,
             "workflow_id": workflow["id"] if workflow else None,
             "name": workflow.get("name", "") if workflow else "",
             "active": bool(workflow and workflow.get("active")),
@@ -172,8 +296,13 @@ def add_routes(
             "last_email": last_email,
             "imap": json.loads(saved["imap"]) if saved and saved.get("imap") else None,
             "smtp": smtp,
-            "replies": "smtp" if smtp else ("gmail" if label in reply_mailboxes else None),
+            "replies": _replies(label, saved, smtp),
         }
+
+    def _replies(label: str, saved: dict | None, smtp: dict | None) -> str | None:
+        if saved and saved["kind"] in OAUTH_KINDS:
+            return "signin"  # its own reply workflow, with its sign-in
+        return "smtp" if smtp else ("gmail" if label in reply_mailboxes else None)
 
     async def _collector(label: str) -> dict:
         _, found, _ = await _collectors()
@@ -204,6 +333,12 @@ def add_routes(
             "credentials": {},
             "error": None,
             "emails_known": True,  # False: the emails table could not be read, so "last email" is unknown
+            # Connect by signing in: which providers are set up on the server, and the address to register with them.
+            "connect": {
+                "google": bool(sign_in and "google" in sign_in.providers),
+                "microsoft": bool(sign_in and "microsoft" in sign_in.providers),
+                "redirect_uri": sign_in.redirect_uri if sign_in else "",
+            },
         }
         try:
             process, found, workflows = await _collectors()
@@ -238,11 +373,8 @@ def add_routes(
 
     @app.post("/api/integrations/mailboxes")
     async def add_mailbox(body: NewMailbox, admin: User = Depends(admin_user)):
-        label = body.label.strip().lower()
-        if not ig.LABEL.fullmatch(label):
-            raise IntegrationError("A mailbox name is 1 to 32 lowercase letters, digits, or . _ - @ (like support@).")
-        if not 0 <= body.since_days <= MAX_SINCE_DAYS:
-            raise IntegrationError(f"Collect from today, or from up to {MAX_SINCE_DAYS} days back.")
+        label = mailbox_label(body.label)
+        check_since(body.since_days)
         host = _host(body.host, body.port)
         user, password = _plain(body.user.strip(), "sign-in"), _plain(body.password, "password")
         process, found, workflows = await _collectors()
@@ -265,27 +397,15 @@ def add_routes(
             await n8n.set_active(workflow_id, True)
             store.save_collector(label, workflow_id, credential["id"], _imap_json(host, body.port, user), admin.id, clock())
         except Exception:
-            await _undo_mailbox(workflow_id, credential["id"])
+            await undo_mailbox(n8n, [workflow_id] if workflow_id else [], credential["id"])
             raise
         log.info("%s connected the mailbox %s (%s@%s)", admin.email, label, user, host)
         return _mailbox_json(label, {**workflow, "id": workflow_id, "active": True})
 
-    async def _undo_mailbox(workflow_id: str | None, credential_id: str) -> None:
-        """Remove what add_mailbox made, as far as n8n lets it; the credential only once no collector uses it."""
-        if workflow_id:
-            try:
-                await n8n.set_active(workflow_id, False)
-            except IntegrationError:
-                pass  # it may never have been switched on
-            try:
-                await n8n.delete_workflow(workflow_id)
-            except IntegrationError as error:
-                log.warning("a collector the app could not finish setting up stayed in n8n (%s): %s", workflow_id, error)
-                return
-        try:
-            await n8n.delete_credential(credential_id)
-        except IntegrationError as error:
-            log.warning("an unused IMAP credential stayed in n8n (%s): %s", credential_id, error)
+    def _password_kind(label: str) -> None:
+        saved = store.mailbox(label)
+        if saved and saved["kind"] in OAUTH_KINDS:
+            raise IntegrationError(f"{label} is connected by signing in as {saved['account']}: use Reconnect, not a password.")
 
     @app.put("/api/integrations/mailboxes/{label}/imap")
     async def set_imap(label: str, body: ImapLogin, admin: User = Depends(admin_user)):
@@ -293,6 +413,7 @@ def add_routes(
         into its collector; the old sign-in goes if the app made it."""
         host = _host(body.host, body.port)
         user, password = _plain(body.user.strip(), "sign-in"), _plain(body.password, "password")
+        _password_kind(label)
         listed = await _collector(label)
         await asyncio.to_thread(mailer.check_imap, host, body.port, user, password)
         workflow = await n8n.workflow(listed["id"])
@@ -343,11 +464,17 @@ def add_routes(
             raise IntegrationError("This mailbox was set up in n8n by hand: pause it here, or remove it in n8n.")
         await n8n.set_active(workflow["id"], False)
         await n8n.delete_workflow(workflow["id"])
+        if saved.get("reply_workflow_id"):
+            try:
+                await n8n.set_active(saved["reply_workflow_id"], False)
+                await n8n.delete_workflow(saved["reply_workflow_id"])
+            except IntegrationError as error:  # the collector is gone, which is what matters
+                log.warning("the reply workflow of %s stayed in n8n: %s", label, error)
         if saved.get("credential_id"):
             try:
                 await n8n.delete_credential(saved["credential_id"])
-            except IntegrationError as error:  # the collector is gone, which is what matters
-                log.warning("the IMAP credential of %s stayed in n8n: %s", label, error)
+            except IntegrationError as error:
+                log.warning("the credential of %s stayed in n8n: %s", label, error)
         store.drop_mailbox(label)
         log.info("%s removed the mailbox %s", admin.email, label)
         return {"ok": True}
@@ -358,6 +485,7 @@ def add_routes(
     async def set_smtp(label: str, body: SmtpSettings, admin: User = Depends(admin_user)):
         if not vault.ready:
             raise IntegrationError("Set MAILFLOW_SECRET_KEY in the server's .env first (the deploy script makes one).")
+        _password_kind(label)
         await _collector(label)
         smtp = Smtp(
             host=_host(body.host, body.port), port=body.port, security=body.security, user=body.user.strip(),
@@ -386,7 +514,8 @@ def add_routes(
     def drop_smtp(label: str, admin: User = Depends(admin_user)):
         store.drop_smtp(label)
         log.info("%s switched off SMTP replies for %s", admin.email, label)
-        return {"label": label, "smtp": None, "replies": "gmail" if label in reply_mailboxes else None}
+        saved = store.mailbox(label)
+        return {"label": label, "smtp": None, "replies": _replies(label, saved, None)}
 
     # the AI model
 
@@ -575,6 +704,7 @@ def add_routes(
             if received is not None:
                 newest.setdefault(str(row.get("mailbox") or ""), received)
         named = {w.get("name"): w for w in workflows}
+        by_id = {w.get("id"): w for w in workflows}
         reply = named.get(ig.REPLY_NAME)
         smtp_labels = store.smtp_labels()
 
@@ -606,7 +736,14 @@ def add_routes(
                 add(area, "warn", "Collecting", f"On, but quiet. {seen} If mail did arrive, check its sign-in.", "signin", label)
             else:
                 add(area, "ok", "Collecting", f"On. {seen}" if rows is not None else "On.")
-            if label in smtp_errors:
+            saved = store.mailbox(label) or {}
+            if saved.get("kind") in OAUTH_KINDS:
+                own = by_id.get(saved.get("reply_workflow_id"))
+                ok = bool(own and own.get("active"))
+                add(area, "ok" if ok else "fail", "Replies through its sign-in",
+                    f"Its reply workflow is on; it signs in as {saved.get('account')}." if ok
+                    else "Its reply workflow in n8n is off or missing: remove the mailbox and connect it again.", None, label)
+            elif label in smtp_errors:
                 error = smtp_errors[label]
                 add(area, "fail" if error else "ok", "Replies over SMTP", error or "The SMTP server accepted the sign-in just now.",
                     "replies", label)

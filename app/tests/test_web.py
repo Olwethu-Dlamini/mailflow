@@ -40,6 +40,7 @@ class FakeEngine:
         self.statuses = []
         self.fields = []
         self.replies = []
+        self.reply_paths = []  # the webhook each reply went to ("" for MailFlow · Reply)
         self.reply_result = "sent"
         self.stale = False
         self.ready = True
@@ -74,9 +75,10 @@ class FakeEngine:
         self.fields.append((row_id, data))
         next(r for r in self.rows if r["id"] == row_id).update(data)
 
-    async def send_reply(self, row_id, message_id, text):
+    async def send_reply(self, row_id, message_id, text, path=""):
         self._check()
         self.replies.append((message_id, text))
+        self.reply_paths.append(path)
         return self.reply_result
 
 

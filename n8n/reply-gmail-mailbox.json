@@ -1,0 +1,392 @@
+{
+  "name": "MailFlow · Reply from support@",
+  "nodes": [
+    {
+      "id": "692c8b90-da69-5bb5-857a-6f0895260bd6",
+      "name": "Reply webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mailflow/reply/cdbd544c8c57e0b74046ec45",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "e8bd0b7e-57a3-594e-9dac-814a77abdcfe",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "MailFlow app secret"
+        }
+      }
+    },
+    {
+      "id": "18dc17bc-8f1d-5925-a6aa-430485fe70f1",
+      "name": "Get email",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "dataTableId": {
+          "__rl": true,
+          "value": "MAILFLOW_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "MailFlow emails"
+        },
+        "operation": "get",
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.body.id }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a49a272f-3bd1-5d2a-88ed-ec2bfdbff639",
+      "name": "Can reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9c3f35a1-8e29-575b-ac3c-105d729e41b1",
+              "leftValue": "={{ $json.mailbox }}",
+              "rightValue": "support@",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "2cbe2bf2-bf84-559d-b68d-def51adf4ca9",
+              "leftValue": "={{ ($('Reply webhook').first().json.body.text || '').trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "c6626f1d-2ca2-557a-9337-f411d650c23d",
+              "leftValue": "={{ String($json.message_id || '') }}",
+              "rightValue": "^<[^<>\\s]+@[^<>\\s]+>$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0476cab9-2107-5462-bcb9-9d41e1dd7beb",
+      "name": "Find in mailbox",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        -80
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 1,
+        "simple": true,
+        "filters": {
+          "q": "={{ 'rfc822msgid:' + String($json.message_id).replace(/^<|>$/g, '') + ($json.from_address ? ' from:' + String($json.from_address).replace(/[\\s\"()<>]/g, '') : '') }}"
+        }
+      },
+      "webhookId": "4590bd34-abff-57a5-8d91-f5e9303be7a3",
+      "alwaysOutputData": true,
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "MailFlow · support@ (Google)"
+        }
+      }
+    },
+    {
+      "id": "54d3e2e6-2dcc-50e5-b62e-69f9a5a787aa",
+      "name": "Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "14bb5031-6ce7-55da-81af-3bf7d7c1a4de",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5eeaa7f0-19f5-5ebd-90bd-cfdba45a2d15",
+      "name": "Send reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        -160
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $json.id }}",
+        "emailType": "text",
+        "message": "={{ $('Reply webhook').first().json.body.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "webhookId": "5e689aef-3d58-55f2-994d-4ffd09709082",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "MailFlow · support@ (Google)"
+        }
+      }
+    },
+    {
+      "id": "15345772-38c6-548a-a300-aa99d995e7c6",
+      "name": "Set waiting",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -160
+      ],
+      "parameters": {
+        "resource": "row",
+        "dataTableId": {
+          "__rl": true,
+          "value": "MAILFLOW_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "MailFlow emails"
+        },
+        "operation": "update",
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Reply webhook').first().json.body.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "waiting"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "23457bf4-a32a-5e3b-8d21-712d47a15fc1",
+      "name": "Respond sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"result\":\"sent\"}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c08f2f50-6f17-549c-8a41-ba15b9068bd8",
+      "name": "Respond cannot",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"result\":\"cannot\"}",
+        "options": {}
+      }
+    },
+    {
+      "id": "683f87fc-f0f3-5104-adbb-09aa39f4c40b",
+      "name": "Respond not found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        40
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"result\":\"not_found\"}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Reply webhook": {
+      "main": [
+        [
+          {
+            "node": "Get email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get email": {
+      "main": [
+        [
+          {
+            "node": "Can reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can reply?": {
+      "main": [
+        [
+          {
+            "node": "Find in mailbox",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond cannot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find in mailbox": {
+      "main": [
+        [
+          {
+            "node": "Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found?": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond not found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reply": {
+      "main": [
+        [
+          {
+            "node": "Set waiting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set waiting": {
+      "main": [
+        [
+          {
+            "node": "Respond sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "ERRORS_WORKFLOW_ID"
+  }
+}

@@ -99,6 +99,18 @@ the AI in **Settings → AI model** and adds mailboxes in **Settings → Mailbox
 Before the first mailbox: sign the data processing agreement ([DPA-TEMPLATE.md](DPA-TEMPLATE.md))
 and give them the sub-processor list ([SUBPROCESSORS.md](SUBPROCESSORS.md)).
 
+Mailboxes by signing in ([MAILBOX-SIGN-IN.md](MAILBOX-SIGN-IN.md)), per customer in
+`customers/NAME/mailflow.env`, then `customer.sh NAME up -d mailflow`:
+
+- **Microsoft 365 / outlook.com**: one app registration of yours (multitenant, with personal
+  accounts if needed) serves every customer: add `https://<customer address>/auth/mailbox/callback`
+  as one more redirect URI (up to 100 with personal accounts) and put the same
+  `MICROSOFT_CLIENT_ID`/`SECRET`/`TENANT` in each customer's file. One secret expiry stops every
+  customer's Microsoft mailboxes: renew it on time and update every file.
+- **Gmail (Google Workspace)**: the customer makes an Internal client in their own Workspace (steps
+  in the guide) and gives you its id and secret for `GOOGLE_CLIENT_ID`/`SECRET`. One Google app of
+  yours for every customer would need Google's verification and a paid security assessment.
+
 If it stops halfway, it says so; clear the half-made customer with
 `remove-customer.sh NAME --purge` and run it again.
 

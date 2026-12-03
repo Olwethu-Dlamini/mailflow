@@ -12,7 +12,8 @@ one server, see [HOSTING.md](HOSTING.md).
 - A **domain name** for MailFlow, like `mail.example.com`, whose DNS (an A record) points at the
   server, and ports **80 and 443** open to the internet (Caddy gets the certificate through them).
 - The mailboxes the team answers, with an app password or IMAP access (Settings → Mailboxes says
-  what each provider needs).
+  what each provider needs). Google Workspace and Microsoft 365 mailboxes can instead be connected by
+  signing in, without a password: [MAILBOX-SIGN-IN.md](MAILBOX-SIGN-IN.md) shows the one-time set-up.
 - An **AI** to sort the mail: a key for a cloud provider (OpenAI, Anthropic, Gemini, Mistral, Groq,
   DeepSeek, xAI or OpenRouter), or an [Ollama](https://ollama.com) server for a private one.
 

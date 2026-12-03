@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS google_starts (
     nonce TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+-- A mailbox being connected by signing in (Settings → Mailboxes → Connect): one row per click, used once.
+CREATE TABLE IF NOT EXISTS mailbox_starts (
+    state_hash TEXT PRIMARY KEY,
+    verifier TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    provider TEXT NOT NULL,      -- google | microsoft (oauth.py)
+    label TEXT NOT NULL,
+    since_days INTEGER NOT NULL,
+    reconnect INTEGER NOT NULL,  -- 1: a new sign-in for the mailbox `label`, already connected
+    admin_id INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS assignments (
     row_id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
@@ -50,11 +62,14 @@ CREATE TABLE IF NOT EXISTS activity (
 CREATE INDEX IF NOT EXISTS activity_row ON activity(row_id, at);
 CREATE TABLE IF NOT EXISTS mailboxes (
     label TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'imap',  -- how it signs in: imap (a password), or gmail / outlook (signed in, oauth.py)
+    account TEXT,          -- gmail / outlook: the address that signed in
     workflow_id TEXT,      -- the collector the app made in n8n (NULL: made by hand in n8n)
-    credential_id TEXT,    -- its IMAP credential in n8n, when the app made it
+    credential_id TEXT,    -- its credential in n8n (IMAP, or the Google/Microsoft sign-in), when the app made it
     imap TEXT,             -- JSON {host, port, user} of that IMAP sign-in (never the password)
     smtp TEXT,             -- JSON (mailer.Smtp) when replies leave over SMTP, else NULL
     smtp_secret BLOB,      -- that SMTP password, sealed (vault.py)
+    reply_workflow_id TEXT,  -- gmail / outlook: its own reply workflow in n8n (MailFlow · Reply answers "gmail" only)
     updated_by INTEGER REFERENCES users(id),
     updated_at REAL NOT NULL
 );
@@ -85,6 +100,13 @@ NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on th
 GOOGLE_SUB = "ALTER TABLE users ADD COLUMN google_sub TEXT"
 GOOGLE_SUB_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL"
 MAILBOX_IMAP = "ALTER TABLE mailboxes ADD COLUMN imap TEXT"
+# Added with mailboxes connected by signing in: an existing table gets these on start.
+MAILBOX_COLUMNS = {
+    "kind": "ALTER TABLE mailboxes ADD COLUMN kind TEXT NOT NULL DEFAULT 'imap'",
+    "account": "ALTER TABLE mailboxes ADD COLUMN account TEXT",
+    "reply_workflow_id": "ALTER TABLE mailboxes ADD COLUMN reply_workflow_id TEXT",
+}
+OAUTH_KINDS = ("gmail", "outlook")
 NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
 BACKUPS_KEPT = 50
@@ -121,8 +143,12 @@ class Store:
             if "google_sub" not in {row["name"] for row in self._db.execute("PRAGMA table_info(users)")}:
                 self._db.execute(GOOGLE_SUB)
             self._db.execute(GOOGLE_SUB_INDEX)
-            if "imap" not in {row["name"] for row in self._db.execute("PRAGMA table_info(mailboxes)")}:
+            columns = {row["name"] for row in self._db.execute("PRAGMA table_info(mailboxes)")}
+            if "imap" not in columns:
                 self._db.execute(MAILBOX_IMAP)
+            for name, sql in MAILBOX_COLUMNS.items():
+                if name not in columns:
+                    self._db.execute(sql)
 
     def _run(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -264,10 +290,11 @@ class Store:
         self._run("DELETE FROM login_failures WHERE key = ?", (key,))
 
     def prune(self, failures_before: float, sessions_before: float, notes_before: float, starts_before: float) -> None:
-        """Drop failed logins, sessions, abandoned Google sign-ins and notes too old to matter."""
+        """Drop failed logins, sessions, abandoned Google sign-ins and mailbox connects, and notes too old to matter."""
         self._run("DELETE FROM login_failures WHERE at < ?", (failures_before,))
         self._run("DELETE FROM sessions WHERE created_at < ?", (sessions_before,))
         self._run("DELETE FROM google_starts WHERE created_at < ?", (starts_before,))
+        self._run("DELETE FROM mailbox_starts WHERE created_at < ?", (starts_before,))
         self._run("DELETE FROM assignments WHERE at < ?", (notes_before,))
         self._run("DELETE FROM activity WHERE at < ?", (notes_before,))
 
@@ -314,6 +341,24 @@ class Store:
     def mailbox(self, label: str) -> dict | None:
         rows = self._run("SELECT * FROM mailboxes WHERE label = ?", (label,))
         return dict(rows[0]) if rows else None
+
+    def save_oauth(
+        self, label: str, kind: str, account: str, workflow_id: str, credential_id: str, reply_workflow_id: str, by: int, now: float
+    ) -> None:
+        """A mailbox connected by signing in: its collector, credential and reply workflow in n8n."""
+        self._run(
+            "INSERT INTO mailboxes (label, kind, account, workflow_id, credential_id, reply_workflow_id, updated_by, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (label, kind, account, workflow_id, credential_id, reply_workflow_id, by, now),
+        )
+
+    def touch_mailbox(self, label: str, by: int, now: float) -> None:
+        """A Reconnect: the same mailbox signed in again."""
+        self._run("UPDATE mailboxes SET updated_by = ?, updated_at = ? WHERE label = ?", (by, now, label))
+
+    def oauth_labels(self) -> list[str]:
+        """The mailboxes connected by signing in; each replies through its own reply workflow."""
+        return [row["label"] for row in self._run("SELECT label FROM mailboxes WHERE kind IN (?, ?) ORDER BY label", OAUTH_KINDS)]
 
     def save_collector(self, label: str, workflow_id: str, credential_id: str, imap_json: str, by: int, now: float) -> None:
         self._run(
@@ -393,3 +438,28 @@ class Store:
         if not rows or rows[0]["created_at"] <= since:
             return None
         return rows[0]["verifier"], rows[0]["nonce"]
+
+    # mailboxes being connected by signing in (Settings → Mailboxes → Connect), used once
+
+    def add_mailbox_start(self, state_hash: str, start: dict, now: float, expired_before: float, cap: int) -> bool:
+        """Store a start {verifier, nonce, provider, label, since_days, reconnect, admin_id}, dropping
+        expired ones first; False (nothing stored) when `cap` unexpired starts are already waiting."""
+        with self._lock:
+            self._db.execute("DELETE FROM mailbox_starts WHERE created_at <= ?", (expired_before,))
+            if self._db.execute("SELECT COUNT(*) FROM mailbox_starts").fetchone()[0] >= cap:
+                return False
+            self._db.execute(
+                "INSERT INTO mailbox_starts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (state_hash, start["verifier"], start["nonce"], start["provider"], start["label"], start["since_days"],
+                 int(start["reconnect"]), start["admin_id"], now),
+            )
+            return True
+
+    def take_mailbox_start(self, state_hash: str, since: float) -> dict | None:
+        """The start made after `since` with this state; the row is gone afterwards either way."""
+        rows = self._run("DELETE FROM mailbox_starts WHERE state_hash = ? RETURNING *", (state_hash,))
+        if not rows or rows[0]["created_at"] <= since:
+            return None
+        start = dict(rows[0])
+        start["reconnect"] = bool(start["reconnect"])
+        return start

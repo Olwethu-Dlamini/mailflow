@@ -11,6 +11,11 @@ What is replaced, so the files can be imported into another n8n (n8n/README.md s
 - credential ids (names are kept, so n8n asks you to pick the matching credential)
 Only the name, nodes, connections and settings are written: no owner, sharing, version or saved
 state (staticData). Credentials themselves are never exported by this script.
+
+The workflows the app builds for a mailbox connected by signing in (Gmail, Microsoft 365) are not
+read from n8n: they are written from the app's own builders for an example mailbox "support@", with
+the same placeholders and fixed node ids (no n8n needed, but the app's package is):
+    uv run --project app python tools/export_n8n.py --templates
 """
 
 import json
@@ -18,6 +23,7 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "n8n"
@@ -58,7 +64,41 @@ def scrub(value, replace: dict[str, str]):
     return value
 
 
+def templates() -> None:
+    """Write the signed-in mailboxes' collector and reply workflows, as integrations.py builds them."""
+    from datetime import UTC, datetime
+
+    from mailflow import integrations as ig
+
+    label = "support@"
+    gmail = {"id": "GMAIL_CREDENTIAL_ID", "name": f"MailFlow · {label} (Google)"}
+    outlook = {"id": "MICROSOFT_CREDENTIAL_ID", "name": f"MailFlow · {label} (Microsoft)"}
+    secret = {"id": "SECRET_CREDENTIAL_ID", "name": "MailFlow app secret"}
+    since = datetime(2026, 1, 1, tzinfo=UTC)  # dropped below: the app sets each collector's start itself
+    built = {
+        "collector-gmail-api.json": ig.signed_in_collector("gmail", label, gmail, "PROCESS_EMAIL_WORKFLOW_ID", "ERRORS_WORKFLOW_ID", since),
+        "collector-outlook.json": ig.signed_in_collector("outlook", label, outlook, "PROCESS_EMAIL_WORKFLOW_ID", "ERRORS_WORKFLOW_ID", since),
+        "reply-gmail-mailbox.json": ig.reply_workflow("gmail", label, gmail, secret, "MAILFLOW_TABLE_ID", "ERRORS_WORKFLOW_ID"),
+        "reply-outlook.json": ig.reply_workflow("outlook", label, outlook, secret, "MAILFLOW_TABLE_ID", "ERRORS_WORKFLOW_ID"),
+    }
+    for file, workflow in built.items():
+        kept = {key: workflow[key] for key in ("name", "nodes", "connections", "settings")}
+        for node in kept["nodes"]:  # the same ids on every run, so a diff shows only real changes
+            node["id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"mailflow:{file}:{node['name']}"))
+            if "webhookId" in node:
+                node["webhookId"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"mailflow:{file}:{node['name']}:webhook"))
+            for field in node.get("parameters", {}).get("assignments", {}).get("assignments", []):
+                field["id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"mailflow:{file}:{node['name']}:{field['name']}"))
+            for condition in node.get("parameters", {}).get("conditions", {}).get("conditions", []):
+                condition["id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"mailflow:{file}:{node['name']}:{condition['leftValue']}"))
+        (OUT / file).write_text(json.dumps(scrub(kept, {}), indent=2, ensure_ascii=False) + "\n")
+        print("wrote", OUT / file)
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--templates"]:
+        templates()
+        return 0
     table_id = os.environ["MAILFLOW_TABLE_ID"]
     listed = {w["name"]: w["id"] for w in get("/workflows", limit=250)["data"]}
     missing = [name for name in WORKFLOWS.values() if name not in listed]

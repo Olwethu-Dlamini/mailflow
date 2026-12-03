@@ -1,6 +1,7 @@
 """Settings, read once from the environment (on the server: /opt/mailflow/.env)."""
 
 import os
+import re
 import zoneinfo
 from dataclasses import dataclass
 
@@ -20,9 +21,16 @@ class Settings:
     site_origin: str  # e.g. https://mailflow.22112002.xyz; POSTs from any other origin are refused
     # Seals the SMTP passwords the app keeps (vault.py); without it, SMTP replies cannot be set up.
     secret_key: str = ""
-    # "Continue with Google": on only when both are set (Google Cloud → Clients → Web application)
+    # "Continue with Google": on only when both are set (Google Cloud → Clients → Web application).
+    # The same pair also connects Gmail mailboxes by signing in (Settings → Mailboxes → Connect Google).
     google_client_id: str = ""
     google_client_secret: str = ""
+    # Connect Microsoft 365 / outlook.com mailboxes by signing in: on only when both are set (Entra app
+    # registration). The tenant: "common" (work, school and personal accounts), "organizations", or one
+    # organisation's Directory (tenant) ID.
+    microsoft_client_id: str = ""
+    microsoft_client_secret: str = ""
+    microsoft_tenant: str = "common"
     # The zone every date and time on the page is shown in (IANA name, e.g. Europe/London)
     time_zone: str = "Africa/Mbabane"
     # Who runs this copy and whom to ask, named on the public privacy page (/privacy)
@@ -50,6 +58,18 @@ def _google() -> tuple[str, str]:
     return client_id, secret
 
 
+def _microsoft() -> tuple[str, str, str]:
+    client_id = os.environ.get("MICROSOFT_CLIENT_ID", "").strip()
+    secret = os.environ.get("MICROSOFT_CLIENT_SECRET", "").strip()
+    if bool(client_id) != bool(secret):
+        raise SystemExit("Set both MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET, or neither")
+    tenant = os.environ.get("MICROSOFT_TENANT", "").strip() or "common"
+    # It becomes part of the sign-in address: a tenant id, a domain or one of Microsoft's names, nothing else.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,99}", tenant):
+        raise SystemExit(f"MICROSOFT_TENANT={tenant!r} is not a tenant (use common, organizations or a Directory (tenant) ID)")
+    return client_id, secret, tenant
+
+
 def _secret_key() -> str:
     key = os.environ.get("MAILFLOW_SECRET_KEY", "").strip()
     if key and not valid_key(key):
@@ -69,6 +89,7 @@ def _time_zone() -> str:
 def from_env() -> Settings:
     n8n_url = os.environ.get("N8N_URL", "http://n8n:5678").rstrip("/")
     google_client_id, google_client_secret = _google()
+    microsoft_client_id, microsoft_client_secret, microsoft_tenant = _microsoft()
     return Settings(
         n8n_url=n8n_url,
         n8n_api_key=_need("N8N_API_KEY"),
@@ -83,6 +104,9 @@ def from_env() -> Settings:
         site_origin=_need("SITE_ORIGIN").rstrip("/"),
         google_client_id=google_client_id,
         google_client_secret=google_client_secret,
+        microsoft_client_id=microsoft_client_id,
+        microsoft_client_secret=microsoft_client_secret,
+        microsoft_tenant=microsoft_tenant,
         secret_key=_secret_key(),
         time_zone=_time_zone(),
         operator_name=os.environ.get("MAILFLOW_OPERATOR", "").strip(),

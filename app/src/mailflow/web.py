@@ -26,10 +26,12 @@ from pydantic import BaseModel, StrictBool
 
 from . import auth, config, integrations_api, mailer, queue, sorting
 from .google import CALLBACK_PATH, GoogleLogin, GoogleRefused
-from .integrations import IntegrationError, N8nAdmin
+from .integrations import IntegrationError, N8nAdmin, reply_path
 from .mailer import MailError, Smtp
 from .n8n import STATUSES, Engine, EngineDown
-from .store import NO_PASSWORD, Store, User
+from .oauth import CALLBACK_PATH as MAILBOX_CALLBACK
+from .oauth import MailboxRefused, MailboxSignIn
+from .store import NO_PASSWORD, OAUTH_KINDS, Store, User
 from .vault import Vault, VaultLocked
 
 log = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 COOKIE = "mf_session"
 GOOGLE_COOKIE = "mf_oauth"  # the state of a Google sign-in in progress, for this browser only
+MAILBOX_COOKIE = "mf_mailbox"  # the state of a mailbox being connected by signing in, for this browser only
 REPLY_MAILBOXES = ["gmail"]  # MailFlow · Reply sends through the Gmail node only
 MAX_REPLY = 20_000
 MAX_BODY = 64 * 1024  # bytes; a reply is at most MAX_REPLY characters
@@ -53,6 +56,20 @@ SIGNED_IN_PAGE = (
     '<meta http-equiv="refresh" content="0;url=/"><title>MailFlow</title></head>'
     '<body><a href="/">Continue to MailFlow</a></body></html>'
 )
+SETTINGS_PAGE = "/#settings/mailboxes"
+
+
+def _mailbox_page(title: str, text: str, status: int = 200, done: bool = False) -> HTMLResponse:
+    """The page a mailbox connect ends on. Done, it moves on to Settings by itself: the session cookie
+    (SameSite=Strict) is sent again only once the browser is off the provider's redirect chain.
+    `text` may carry the provider's own words: it is escaped here."""
+    refresh = f'<meta http-equiv="refresh" content="0;url={SETTINGS_PAGE}">' if done else ""
+    return HTMLResponse(
+        f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{refresh}<title>MailFlow · {html.escape(title)}</title></head>'
+        f"<body><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>"
+        f'<p><a href="{SETTINGS_PAGE}">Back to Settings → Mailboxes</a></p></body></html>',
+        status,
+    )
 
 
 class ApiError(Exception):
@@ -170,6 +187,7 @@ def create_app(
     google: GoogleLogin | None = None,
     n8n_admin: N8nAdmin | None = None,
     outside: httpx.AsyncClient | None = None,
+    mailbox_sign_in: MailboxSignIn | None = None,
 ) -> FastAPI:
     n8n_admin = n8n_admin or N8nAdmin(settings)
     outside = outside or httpx.AsyncClient(timeout=httpx.Timeout(20.0))  # AI providers and Telegram
@@ -178,6 +196,7 @@ def create_app(
     # subdomain cannot plant its own; plain-http testing cannot use the prefixes.
     cookie = f"__Host-{COOKIE}" if settings.cookie_secure else COOKIE
     google_cookie = f"__Secure-{GOOGLE_COOKIE}" if settings.cookie_secure else GOOGLE_COOKIE
+    mailbox_cookie = f"__Secure-{MAILBOX_COOKIE}" if settings.cookie_secure else MAILBOX_COOKIE
 
     def _forget(response, name: str, path: str):
         # A prefixed cookie is only replaced by one with the same Secure flag.
@@ -186,8 +205,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine.warm()  # read the list now, so the first visitor does not wait for n8n
+        # A client secret renewed in the .env reaches the signed-in mailboxes' n8n credentials.
+        syncing = asyncio.create_task(integrations_api.sync_sign_ins(n8n_admin, store, mailbox_sign_in)) if mailbox_sign_in else None
         yield
-        for client in (engine, google, n8n_admin, outside):
+        if syncing:
+            syncing.cancel()
+        for client in (engine, google, n8n_admin, outside, mailbox_sign_in):
             if hasattr(client, "aclose"):
                 await client.aclose()
 
@@ -407,6 +430,82 @@ def create_app(
         _forget(response, google_cookie, "/auth/google")
         return response
 
+    # Connect a mailbox by signing in (Settings → Mailboxes → Connect Google / Microsoft 365): the
+    # provider's sign-in, then the mailbox in n8n (integrations_api.connect_signed_in). Only an admin
+    # starts one; the callback needs the start (kept 10 minutes, used once) and this browser's cookie.
+
+    def _mailbox_failed(text: str, status: int = 400) -> HTMLResponse:
+        response = _mailbox_page("Mailbox not connected", text, status)
+        _forget(response, mailbox_cookie, "/auth/mailbox")
+        return response
+
+    @app.get("/auth/mailbox/start")
+    async def mailbox_start(
+        admin: Annotated[User, Depends(admin_user)], provider: str = "", label: str = "", since: int = 0, reconnect: bool = False,
+    ):
+        """Only redirects (to the provider): nothing changes until the callback."""
+        if mailbox_sign_in is None or provider not in mailbox_sign_in.providers:
+            return _mailbox_failed("Connecting mailboxes through this provider is not set up on this server.", 404)
+        kind = mailbox_sign_in.providers[provider].kind
+        try:
+            label = integrations_api.mailbox_label(label)
+            if reconnect:
+                saved = store.mailbox(label)
+                if not saved or saved["kind"] != kind:
+                    raise IntegrationError(f"{label} is not a mailbox connected through {mailbox_sign_in.providers[provider].name}.")
+            else:
+                integrations_api.check_since(since)
+                await integrations_api.label_free(n8n_admin, store, label)
+        except IntegrationError as error:
+            return _mailbox_failed(str(error), error.status)
+        start = mailbox_sign_in.start(provider)
+        record = {"verifier": start.verifier, "nonce": start.nonce, "provider": provider, "label": label,
+                  "since_days": since, "reconnect": reconnect, "admin_id": admin.id}
+        if not auth.mailbox_begin(store, start.state, record, clock()):
+            return _mailbox_failed("Too many mailbox connects are waiting. Try again in ten minutes.", 429)
+        response = RedirectResponse(start.url, 303)
+        # Lax, not Strict: the browser must send it on the provider's redirect back to the callback.
+        response.set_cookie(
+            mailbox_cookie, start.state, max_age=auth.GOOGLE_START_SECONDS, httponly=True,
+            secure=settings.cookie_secure, samesite="lax", path="/auth/mailbox",
+        )
+        return response
+
+    @app.get(MAILBOX_CALLBACK)
+    async def mailbox_callback(request: Request, code: str = "", state: str = "", error: str = "", error_description: str = ""):
+        if mailbox_sign_in is None:
+            return _mailbox_failed("Connecting mailboxes by signing in is not set up on this server.", 404)
+        mine = request.cookies.get(mailbox_cookie, "")
+        # as bytes: compare_digest refuses str with non-ASCII characters, and ?state= is anyone's
+        started = auth.mailbox_resume(store, state, clock()) if state and mine and secrets.compare_digest(state.encode(), mine.encode()) else None
+        if started is None or started["provider"] not in mailbox_sign_in.providers:
+            return _mailbox_failed("This sign-in was not started in this browser, was used already, or took longer than 10 minutes. "
+                                   "Start again from Settings → Mailboxes.")
+        provider, label = started["provider"], started["label"]
+        name = mailbox_sign_in.providers[provider].name
+        if error:
+            return _mailbox_failed(f"{name} did not connect {label}: {(error_description or error)[:300]}")
+        admin = store.user_by_id(started["admin_id"])
+        if not code or admin is None or not admin.active or not admin.is_admin:
+            return _mailbox_failed("Only an admin can connect a mailbox. Start again from Settings → Mailboxes.")
+        try:
+            connected = await mailbox_sign_in.finish(provider, code, started["verifier"], started["nonce"], clock())
+            if started["reconnect"]:
+                await integrations_api.reconnect_signed_in(
+                    n8n_admin, store, mailbox_sign_in, provider=provider, label=label, connected=connected, admin_id=admin.id, now=clock())
+            else:
+                await integrations_api.connect_signed_in(
+                    n8n_admin, store, mailbox_sign_in, provider=provider, label=label, since_days=started["since_days"],
+                    connected=connected, table_id=settings.table_id, admin_id=admin.id, now=clock())
+        except (MailboxRefused, IntegrationError) as refused:
+            log.warning("connecting the mailbox %s through %s failed: %s", label, name, refused)
+            return _mailbox_failed(str(refused))
+        log.info("%s %s the mailbox %s (%s) through %s", admin.email, "reconnected" if started["reconnect"] else "connected",
+                 label, connected.account, name)
+        response = _mailbox_page("Mailbox connected", f"{label} is connected as {connected.account}.", done=True)
+        _forget(response, mailbox_cookie, "/auth/mailbox")
+        return response
+
     @app.post("/api/logout")
     def logout(request: Request):
         auth.logout(store, request.cookies.get(cookie, ""))
@@ -436,9 +535,10 @@ def create_app(
     # email
 
     def _reply_labels(seen: frozenset[str] | None = None) -> list[str]:
-        """Mailboxes the page can answer from: over SMTP set up by an admin, or Gmail through n8n;
-        only those `seen` (None: all)."""
-        return sorted(label for label in {*REPLY_MAILBOXES, *store.smtp_labels()} if seen is None or label in seen)
+        """Mailboxes the page can answer from: over SMTP set up by an admin, Gmail through n8n, or a
+        mailbox connected by signing in; only those `seen` (None: all)."""
+        labels = {*REPLY_MAILBOXES, *store.smtp_labels(), *store.oauth_labels()}
+        return sorted(label for label in labels if seen is None or label in seen)
 
     async def _inbox_json(view: str, mailbox: str, topic: str, sender: str, user: User) -> dict:
         rows = await engine.recent_rows()
@@ -508,24 +608,30 @@ def create_app(
         if not text or len(text) > MAX_REPLY:
             raise ApiError(400, "Write a reply first (at most 20,000 characters).")
         row = await _row(row_id, user)
-        saved = store.mailbox(row.get("mailbox") or "")
-        if saved and saved.get("smtp"):
+        mailbox = row.get("mailbox") or ""
+        saved = store.mailbox(mailbox) or {}
+        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox
+            await _reply_in_n8n(row, text, reply_path(mailbox), "Gmail" if saved["kind"] == "gmail" else "Outlook")
+        elif saved.get("smtp"):
             await _reply_over_smtp(row, saved, text)
-        elif row.get("mailbox") in REPLY_MAILBOXES:
-            # The id goes into the Reply workflow's Gmail search: only a well-formed Message-ID,
-            # never search words a sender put in the header.
-            if not mailer.MESSAGE_ID.fullmatch(str(row.get("message_id") or "")):
-                raise ApiError(400, "Not sent: this email has no usable Message-ID. Answer it from Gmail.")
-            result = await engine.send_reply(row_id, row["message_id"], text)
-            if result == "not_found":
-                raise ApiError(404, "Not sent: this email could not be found in Gmail.")
-            if result == "cannot":
-                raise ApiError(400, "Not sent: n8n refused this reply.")
+        elif mailbox in REPLY_MAILBOXES:
+            await _reply_in_n8n(row, text, "", "Gmail")
         else:
             raise ApiError(400, "Replies from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
         _note(row_id, user, "sent a reply")
         log.info("%s replied to email %d", user.email, row_id)
         return {"result": "sent"}
+
+    async def _reply_in_n8n(row: dict, text: str, path: str, where: str) -> None:
+        # The id goes into the reply workflow's search: only a well-formed Message-ID, never search
+        # words a sender put in the header.
+        if not mailer.MESSAGE_ID.fullmatch(str(row.get("message_id") or "")):
+            raise ApiError(400, f"Not sent: this email has no usable Message-ID. Answer it from {where}.")
+        result = await engine.send_reply(row["id"], row["message_id"], text, path)
+        if result == "not_found":
+            raise ApiError(404, f"Not sent: this email could not be found in {where}.")
+        if result == "cannot":
+            raise ApiError(400, "Not sent: n8n refused this reply.")
 
     async def _reply_over_smtp(row: dict, saved: dict, text: str) -> None:
         smtp = Smtp(**json.loads(saved["smtp"]))
@@ -690,7 +796,7 @@ def create_app(
 
     integrations_api.add_routes(
         app, admin_user=admin_user, store=store, n8n=n8n_admin, engine=engine, outside=outside, vault=vault, clock=clock,
-        reply_mailboxes=REPLY_MAILBOXES,
+        reply_mailboxes=REPLY_MAILBOXES, sign_in=mailbox_sign_in,
     )
 
     return app
@@ -702,4 +808,6 @@ def main_app() -> FastAPI:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.from_env()
     google = GoogleLogin(settings) if settings.google_client_id else None
-    return create_app(settings, Engine(settings), Store(settings.db_path), google=google)
+    # Connect Google / Connect Microsoft 365 in Settings → Mailboxes: only for a provider with a client set up.
+    sign_in = MailboxSignIn(settings) if settings.google_client_id or settings.microsoft_client_id else None
+    return create_app(settings, Engine(settings), Store(settings.db_path), google=google, mailbox_sign_in=sign_in)

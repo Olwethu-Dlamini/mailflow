@@ -34,6 +34,7 @@ MAX_SECONDS = 7 * 24 * 3600
 TOUCH_EVERY = 60  # write last_seen at most once a minute per session
 GOOGLE_START_SECONDS = 10 * 60  # a Google sign-in must come back within this
 GOOGLE_STARTS_CAP = 1000  # Google sign-ins in progress at once
+MAILBOX_STARTS_CAP = 100  # mailboxes being connected at once (admins only)
 HASH_SLOTS = 2  # passwords checked at the same time
 HASH_WAIT = 10  # seconds a sign-in waits for a free slot
 PRUNE_EVERY = 60  # seconds between clean-ups of old rows
@@ -152,6 +153,16 @@ def google_begin(store: Store, state: str, verifier: str, nonce: str, now: float
 def google_resume(store: Store, state: str, now: float) -> tuple[str, str] | None:
     """(PKCE verifier, nonce) for a state this app handed out in the last GOOGLE_START_SECONDS; once."""
     return store.take_google_start(_token_hash(state), now - GOOGLE_START_SECONDS)
+
+
+def mailbox_begin(store: Store, state: str, start: dict, now: float) -> bool:
+    """Keep a mailbox connect (Settings → Mailboxes → Connect) for its callback; False when too many wait."""
+    return store.add_mailbox_start(_token_hash(state), start, now, now - GOOGLE_START_SECONDS, MAILBOX_STARTS_CAP)
+
+
+def mailbox_resume(store: Store, state: str, now: float) -> dict | None:
+    """The mailbox connect this state started in the last GOOGLE_START_SECONDS (10 minutes); once."""
+    return store.take_mailbox_start(_token_hash(state), now - GOOGLE_START_SECONDS)
 
 
 def _prune(store: Store, now: float) -> None:

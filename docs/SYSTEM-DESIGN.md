@@ -258,6 +258,41 @@ reads from a start date. The shape step cuts sender-chosen headers to a sane len
 text, and replaces a date in the future with the time the email arrived. An email without a
 Message-ID gets `<date|subject>` as its id. Details: §2.1 and §2.2.
 
+### Mailboxes connected by signing in
+
+A Gmail (Google Workspace) or Microsoft 365 / outlook.com mailbox can be connected without a
+password (`oauth.py`, owner guide [MAILBOX-SIGN-IN.md](MAILBOX-SIGN-IN.md)). n8n's own "Connect"
+button needs an n8n login, not an API key, so the app runs the OAuth sign-in itself and hands the
+tokens to n8n through its public API (the spike behind this: `oauthTokenData` is accepted there and
+n8n refreshes the token on its own).
+
+1. **Connect Google / Connect Microsoft 365** (admins; offered only when `GOOGLE_CLIENT_*` /
+   `MICROSOFT_CLIENT_*` are set) → `GET /auth/mailbox/start?provider=&label=&since=`: the name is
+   checked like an IMAP mailbox's and refused if taken, then a one-time start (PKCE verifier, nonce,
+   provider, name, admin; 10 minutes) is stored, and the browser goes to the provider with the state
+   in a SameSite=Lax cookie on `/auth/mailbox`. Google: `gmail.readonly gmail.send openid email`,
+   `access_type=offline&prompt=consent`. Microsoft (`MICROSOFT_TENANT`, default `common`):
+   `Mail.Read Mail.Send offline_access openid email`.
+2. `GET /auth/mailbox/callback`: the state must equal the cookie and a start (used once); the code
+   is exchanged with the client secret and the verifier; the ID token's issuer (Microsoft: the one of
+   its `tid`, and that tenant must fit `MICROSOFT_TENANT`), audience, expiry and nonce are checked;
+   both mail permissions must have been granted and a refresh token sent, or nothing is made.
+3. In n8n: a `gmailOAuth2` / `microsoftOutlookOAuth2Api` credential with the client and the tokens
+   (`oauthTokenData`); a collector (Gmail Trigger 1.4 with `simple: false`, or Outlook Trigger with
+   `output: fields`; polled every minute; its saved cursor set to the start day) → *MailFlow shape*
+   (`source` gmail / outlook; Outlook's `internetMessageId` is the Message-ID) → *Process email*;
+   and the mailbox's own reply workflow (a node's credential is fixed, so one per mailbox). Both are
+   switched on, then the app keeps `kind`, `account` and the three ids in `mailboxes`. A failed step
+   removes what was made. The page the callback ends on moves on to `/#settings/mailboxes` (the
+   session cookie is Strict and comes back only there).
+4. **Reconnect** is the same flow for the same account: only the credential's token changes
+   (`PATCH` with `isPartialData`, always: without it n8n drops everything not sent again). At every
+   start the app also patches the client id and secret into these credentials, so a renewed secret
+   in the `.env` reaches them. **Remove** deletes the collector, the reply workflow and the credential.
+
+Tokens and client secrets are in n8n only, never in the app's database or log. The IMAP and SMTP
+forms refuse these mailboxes. Their mail is seen under the same per-person mailbox rules as any other.
+
 ### Sorting: rules first, then the AI
 
 1. *Has message id?* drops empty test runs; *Already saved?* drops an email already in the table.
@@ -336,11 +371,16 @@ The reply box shows on emails from a mailbox that can answer (`can_reply`). On *
    Message-ID, so the customer's mail app threads it. The email then moves to **Waiting**. If the
    status cannot be saved after sending, the reply still counts as sent, so a retry does not send
    it twice. Most providers keep a copy in Sent themselves (Gmail, Microsoft 365); others may not.
-2. **Otherwise, the `gmail` mailbox**: the app posts to the n8n **Reply** workflow, only for a
+2. **A mailbox connected by signing in**: the app posts to that mailbox's own reply workflow
+   (`webhook/mailflow/reply/<hash of its name>`, same secret header), which finds the email by its
+   Message-ID (Gmail: `rfc822msgid:`; Outlook: Graph `$filter=internetMessageId eq …` with
+   Mail.Read), answers in the conversation (Gmail's *Reply*; Graph `POST /messages/{id}/reply`
+   with Mail.Send, the text HTML-escaped) and sets the row to **Waiting**.
+3. **Otherwise, the `gmail` mailbox**: the app posts to the n8n **Reply** workflow, only for a
    well-formed Message-ID. Reply finds the email in Gmail (`rfc822msgid:`), answers with the Gmail
    node's *Reply* (threaded, saved in Sent) and sets the row to **Waiting**. "Not found" and
    "cannot" come back as clear errors.
-3. **Any other mailbox**: refused with "Replies from this mailbox are not set up".
+4. **Any other mailbox**: refused with "Replies from this mailbox are not set up".
 
 Each sent reply is logged in the activity.
 
@@ -348,9 +388,9 @@ Each sent reply is logged in the activity.
 
 | Secret | Where it lives | Sent to the browser? |
 |---|---|---|
-| IMAP passwords, AI keys, the Telegram bot token, the Gmail OAuth sign-in | **n8n credentials**, encrypted by n8n. Settings sends them once to n8n's API; the app never stores them and n8n's API never returns them | Never |
+| IMAP passwords, AI keys, the Telegram bot token, the Gmail OAuth sign-in, the tokens of mailboxes connected by signing in | **n8n credentials**, encrypted by n8n. Settings sends them once to n8n's API; the app never stores them and n8n's API never returns them | Never |
 | SMTP passwords (for replies from the app) | The app's SQLite (`mailboxes.smtp_secret`), **sealed with `MAILFLOW_SECRET_KEY`** (Fernet, `vault.py`). A copy of the database alone reveals nothing | Never; the form shows "Unchanged" |
-| `MAILFLOW_SECRET_KEY`, `N8N_API_KEY`, `N8N_REPLY_SECRET`, Google client secret | The server's `.env` (root, mode 600) | Never |
+| `MAILFLOW_SECRET_KEY`, `N8N_API_KEY`, `N8N_REPLY_SECRET`, Google and Microsoft client secrets | The server's `.env` (root, mode 600); the client secrets also in each signed-in mailbox's n8n credential (n8n needs them to renew the sign-in) | Never |
 | Account passwords | scrypt hashes in SQLite | Never |
 
 A saved SMTP password is reused only for the same server, port, security and sign-in; change any of

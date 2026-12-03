@@ -22,6 +22,9 @@ const MAILBOX_PRESETS = {
   },
 };
 const SINCE = [["0", "From today"], ["7", "From the last 7 days"], ["30", "From the last 30 days"]];
+// Mailboxes connected by signing in: their kind → the provider (/auth/mailbox/start?provider=) and its name.
+const SIGN_IN = { gmail: ["google", "Google"], outlook: ["microsoft", "Microsoft 365"] };
+const PRESET_SIGN_IN = { gmail: "google", microsoft: "microsoft" }; // an IMAP preset → the provider that can sign it in instead
 const NEW_KEY = "__new__";
 const CHECK_STATES = { ok: ["check", "Working"], warn: ["warning", "Needs a look"], fail: ["x", "Not working"], info: ["info", "Note"] };
 const KIND_TAG = { local: "Private", router: "Hundreds of models", cloud: "Cloud" };
@@ -263,7 +266,9 @@ function mailboxPanel(boxes) {
 }
 
 function mailboxRow(box) {
-  const replies = box.smtp ? `Replies from ${box.smtp.from_address}` : box.replies === "gmail" ? "Replies through Gmail (n8n)" : "Replies off";
+  const signedIn = box.account ? SIGN_IN[box.kind] : null;  // made by MailFlow's Connect; a collector imported by hand has no account
+  const replies = signedIn ? `Replies through ${signedIn[1]}` : box.smtp ? `Replies from ${box.smtp.from_address}`
+    : box.replies === "gmail" ? "Replies through Gmail (n8n)" : "Replies off";
   const state = box.workflow_id ? (box.active ? ["on", "Collecting"] : ["off", "Paused"]) : ["off", "Not collecting"];
   const seen = box.last_email ? `Last email ${showTime(box.last_email, fullTime)}`
     : settings.emails_known ? "No email in 30 days" : "Last email not known right now";
@@ -272,7 +277,7 @@ function mailboxRow(box) {
     el("span", { class: `dot ${colourOf(box.label)}`, "aria-hidden": "true" }),
     el("span", { class: "set-row-main" },
       el("b", { class: "mailbox-name", text: box.label }),
-      el("span", { class: "muted", text: [box.imap?.user, seen].filter(Boolean).join(" · ") })),
+      el("span", { class: "muted", text: [signedIn ? `Signed in as ${box.account}` : box.imap?.user, seen].filter(Boolean).join(" · ") })),
     el("span", { class: `chip ${state[0]}`, text: state[1] }),
     el("span", { class: "set-row-meta muted", text: replies }),
     el("span", { class: "row-actions" },
@@ -281,8 +286,11 @@ function mailboxRow(box) {
         onclick: () => mailboxAction(`/api/integrations/mailboxes/${encodeURIComponent(box.label)}/${box.active ? "pause" : "resume"}`, "POST",
           box.active ? `${box.label} is paused: no new emails are collected.` : `${box.label} collects again.`),
       }, box.active ? "Pause" : "Resume") : null,
-      box.workflow_id ? el("button", { type: "button", class: "btn small", onclick: open("signin") }, "Sign-in") : null,
-      el("button", { type: "button", class: "btn small", onclick: open("replies") }, "Replies"),
+      box.workflow_id && signedIn && settings.connect?.[signedIn[0]] ? el("button", {
+        type: "button", class: "btn small", title: `Sign in again as ${box.account}`, onclick: () => startConnect(signedIn[0], box.label, 0, true),
+      }, "Reconnect") : null,
+      box.workflow_id && !signedIn ? el("button", { type: "button", class: "btn small", onclick: open("signin") }, "Sign-in") : null,
+      signedIn ? null : el("button", { type: "button", class: "btn small", onclick: open("replies") }, "Replies"),
       box.managed ? el("button", {
         type: "button", class: "btn small danger",
         onclick: () => {
@@ -316,7 +324,8 @@ function addMailbox() {
     return panelCard("Add a mailbox", "Where is the mailbox?",
       el("div", { class: "tiles" }, Object.entries(MAILBOX_PRESETS).map(([key, p]) => el("button", {
         type: "button", class: "tile", onclick: () => { panel = { kind: "add", preset: key }; renderSettings(); },
-      }, el("b", { text: p.short }), el("span", { class: "muted", text: p.label })))));
+      }, el("b", { text: p.short }), el("span", { class: "muted", text: p.label })))),
+      connectForm());
   }
   const p = MAILBOX_PRESETS[panel.preset];
   const user = el("input", { name: "user", type: "email", required: true, autocomplete: "off", placeholder: "support@example.com" });
@@ -329,7 +338,12 @@ function addMailbox() {
   const replies = el("input", { type: "checkbox", name: "replies", checked: settings.secret_key });
   const connect = el("button", { type: "submit", class: "btn primary" }, "Connect");
   const progress = el("ol", { class: "steps-done", hidden: true });
+  const instead = settings.connect?.[PRESET_SIGN_IN[panel.preset]] ? PRESET_SIGN_IN[panel.preset] : null;
   const form = el("form", { class: "set-form", novalidate: true },
+    instead ? el("p", { class: "note" }, icon("info"), el("span", {},
+      `No ${p.password.toLowerCase()} needed: sign in with ${instead === "google" ? "Google" : "Microsoft"} instead. `,
+      el("button", { type: "button", class: "btn small", onclick: () => { panel = { kind: "add" }; renderSettings(); focusConnect(); } },
+        instead === "google" ? "Connect Google" : "Connect Microsoft 365"))) : null,
     el("div", { class: "grid" },
       field("Email address", user),
       field(p.password, el("input", { name: "password", type: "password", required: true, autocomplete: "new-password" })),
@@ -398,8 +412,76 @@ function presetOf(host) {
   return Object.keys(MAILBOX_PRESETS).find((key) => MAILBOX_PRESETS[key].imap[0] === host) || "other";
 }
 
+// Connect by signing in: the browser goes to Google or Microsoft, and the server's answer page brings
+// it back to Settings → Mailboxes. Nothing is changed until the mailbox's own account signed in.
+function startConnect(provider, label, since, reconnect = false) {
+  const query = new URLSearchParams({ provider, label, since: String(since) });
+  if (reconnect) query.set("reconnect", "1");
+  location.assign(`/auth/mailbox/start?${query}`);
+}
+
+function focusConnect() {
+  requestAnimationFrame(() => $("settings").querySelector(".connect-form input[name=label]")?.focus());
+}
+
+function connectForm() {
+  const connect = settings.connect || {};
+  const providers = [["google", "Connect Google"], ["microsoft", "Connect Microsoft 365"]].filter(([key]) => connect[key]);
+  if (!providers.length) return null;
+  const label = el("input", { name: "label", required: true, maxlength: "32", placeholder: "support@" });
+  const copy = el("button", {
+    type: "button", class: "btn small",
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(connect.redirect_uri);
+        toast("Redirect URI copied.");
+      } catch {
+        toast("Copy it by hand: the browser did not allow copying.", true);
+      }
+    },
+  }, "Copy");
+  const form = el("form", { class: "set-form connect-form", novalidate: true, "aria-label": "Connect by signing in" },
+    el("h4", { text: "Or sign in as the mailbox" }),
+    el("p", { class: "muted small", text: "No password is kept: you sign in with the mailbox's own account, and n8n keeps that sign-in. Replies go out through it too." }),
+    el("div", { class: "grid" },
+      field("Name in MailFlow", label, "Shown on every email from it"),
+      field("Collect", select("since_days", SINCE, "0"), "Older emails stay out of the queue")),
+    errorLine(),
+    el("div", { class: "row-buttons" }, providers.map(([key, text]) => el("button", { type: "submit", class: "btn primary", value: key }, text))),
+    el("div", { class: "redirect-uri" },
+      el("span", { class: "muted small", text: "Redirect URI to register in the Google and Microsoft app:" }),
+      el("code", { text: connect.redirect_uri }), copy));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const box = form.querySelector(".error");
+    if (!label.value.trim()) {
+      box.textContent = "Enter the mailbox's name in MailFlow first.";
+      box.hidden = false;
+      label.focus();
+      return;
+    }
+    startConnect(event.submitter?.value || providers[0][0], label.value, form.since_days.value);
+  });
+  return form;
+}
+
+// A mailbox connected by signing in has no password here: it signs in again as the same account.
+function reconnectPanel(box) {
+  const [provider, name] = SIGN_IN[box.kind];
+  return panelCard(`Sign-in for ${box.label}`, `Signed in with ${name} as ${box.account}.`,
+    settings.connect?.[provider]
+      ? el("div", { class: "set-form" },
+        el("p", { class: "muted small", text: `After a password change, or when ${name} stopped the access, sign in again as ${box.account}.` }),
+        el("div", { class: "row-buttons" },
+          el("button", { type: "button", class: "btn primary", onclick: () => startConnect(provider, box.label, 0, true) }, "Reconnect")))
+      : el("p", { class: "note warn" }, icon("warning"), el("span", {
+        text: `${name} sign-in is not set up on the server any more (its client id and secret are missing from the .env), so this mailbox cannot be reconnected.`,
+      })));
+}
+
 // A new sign-in for a mailbox already collecting: a changed password, server or account.
 function signInForm(box) {
+  if (SIGN_IN[box.kind]) return reconnectPanel(box);
   // A mailbox set up in n8n by hand has no known server: the provider picked here fills it in.
   const known = box.imap ? presetOf(box.imap.host) : "gmail";
   const p = MAILBOX_PRESETS[known];

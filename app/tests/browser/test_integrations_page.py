@@ -211,9 +211,30 @@ def test_narrow_a_person_to_one_mailbox_and_they_see_only_its_mail(page):
     hello.check()
     form.get_by_role("button", name="Save").click()
     page.wait_for_function("() => document.querySelector('#toast')?.textContent === 'Thabo Nkosi now sees only hello@.'")
-    assert row.get_by_role("button", name="hello@ only").is_visible()
+    row.get_by_role("button", name="hello@ only").wait_for()  # the Team list is fetched again after the save
 
     sign_in(page, "thabo@mailflow.example")
     inbox = page.evaluate("fetch('/api/inbox?view=all').then((r) => r.json())")
     assert inbox["items"] and {item["mailbox"] for item in inbox["items"]} == {"hello@"}
     assert page.locator(".item").count() == len(page.evaluate("fetch('/api/inbox').then((r) => r.json())")["items"])
+
+
+def test_connect_by_signing_in_is_offered_with_the_redirect_uri_to_register(page):
+    sign_in(page)
+    open_settings(page)
+    page.get_by_role("button", name="Add mailbox").click()
+    connect = page.locator(".connect-form")
+    # The demo has a Google and a Microsoft client set up, so both are offered next to IMAP.
+    assert connect.get_by_role("button", name="Connect Google").is_visible()
+    assert connect.get_by_role("button", name="Connect Microsoft 365").is_visible()
+    origin = page.evaluate("location.origin")
+    assert connect.locator(".redirect-uri code").text_content() == f"{origin}/auth/mailbox/callback"
+    # A name first: nothing leaves the page without one.
+    connect.get_by_role("button", name="Connect Google").click()
+    assert "name in MailFlow first" in connect.locator(".error").text_content()
+    assert page.evaluate("location.pathname") == "/"
+    # The Gmail password form points to the sign-in instead of an app password.
+    page.locator(".tile", has_text="Gmail").click()
+    page.locator(".set-panel .note").get_by_role("button", name="Connect Google").click()
+    page.wait_for_selector(".connect-form")
+    assert page.evaluate("document.activeElement.name") == "label"

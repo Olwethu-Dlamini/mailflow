@@ -191,11 +191,16 @@ class Engine:
         await self._call("PATCH", f"{self._rows_url}/update", json=payload, headers=self._headers)
         self._changed(row_id, data)
 
-    async def send_reply(self, row_id: int, message_id: str, text: str) -> str:
-        """Ask MailFlow · Reply to answer the email in Gmail. Returns 'sent', 'cannot' or 'not_found'."""
+    async def send_reply(self, row_id: int, message_id: str, text: str, path: str = "") -> str:
+        """Ask MailFlow · Reply to answer the email in Gmail, or, with `path`, the reply workflow of a
+        mailbox connected by signing in (its webhook path, integrations.reply_path; same secret).
+        Returns 'sent', 'cannot' or 'not_found'."""
+        url = self._settings.reply_url
+        if path:  # next to MailFlow · Reply's webhook, so a changed N8N_REPLY_URL host or prefix holds for these too
+            url = url.removesuffix("mailflow/reply") + path if url.endswith("/mailflow/reply") else f"{self._settings.n8n_url}/webhook/{path}"
         response = await self._call(
             "POST",
-            self._settings.reply_url,
+            url,
             json={"id": message_id, "text": text},
             headers={"X-MailFlow-Secret": self._settings.reply_secret},
         )

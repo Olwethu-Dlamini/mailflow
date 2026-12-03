@@ -29,6 +29,7 @@ from mailflow.config import Settings
 from mailflow.google import GoogleLogin
 from mailflow.integrations import N8nAdmin
 from mailflow.n8n import Engine
+from mailflow.oauth import MailboxSignIn
 from mailflow.store import Store
 from mailflow.web import create_app
 
@@ -148,6 +149,7 @@ def build_app(port: int):
         n8n_url="http://demo", n8n_api_key="demo", table_id="demo", reply_url="http://demo/webhook/mailflow/reply",
         reply_secret="demo", db_path=str(db), cookie_secure=False, trusted_proxy="", site_origin=f"http://127.0.0.1:{port}",
         google_client_id="demo.apps.googleusercontent.com", google_client_secret="demo",
+        microsoft_client_id="00000000-0000-0000-0000-000000000000", microsoft_client_secret="demo",
         secret_key=Fernet.generate_key().decode(),
     )
     engine = Engine(settings, transport=httpx.MockTransport(fake_n8n))
@@ -155,7 +157,8 @@ def build_app(port: int):
     mailer.IMAP, mailer.SMTP, mailer.SMTP_SSL = demo_n8n.FakeImap, demo_n8n.FakeSmtp, demo_n8n.FakeSmtp
     n8n_admin = N8nAdmin(settings, transport=httpx.MockTransport(demo_n8n.FakeN8n()))
     outside = httpx.AsyncClient(transport=httpx.MockTransport(demo_n8n.fake_outside))
-    return create_app(settings, engine, store, google=GoogleLogin(settings), n8n_admin=n8n_admin, outside=outside)
+    return create_app(settings, engine, store, google=GoogleLogin(settings), n8n_admin=n8n_admin, outside=outside,
+                      mailbox_sign_in=MailboxSignIn(settings))
 
 
 def main() -> None:
