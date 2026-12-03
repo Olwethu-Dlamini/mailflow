@@ -31,6 +31,8 @@ class Settings:
     # The price shown for hosting on the welcome page ("$15"); with contact_email set, the page offers
     # self-hosting and hosting. Empty: no offer (most copies are a team's own).
     hosted_price: str = ""
+    # The network service pages pass through (e.g. "Cloudflare"), named on the privacy page. Empty: not named.
+    cdn: str = ""
 
 
 def _need(name: str) -> str:
@@ -86,4 +88,5 @@ def from_env() -> Settings:
         operator_name=os.environ.get("MAILFLOW_OPERATOR", "").strip(),
         contact_email=os.environ.get("MAILFLOW_CONTACT", "").strip(),
         hosted_price=os.environ.get("MAILFLOW_HOSTED_PRICE", "").strip(),
+        cdn=os.environ.get("MAILFLOW_CDN", "").strip(),
     )

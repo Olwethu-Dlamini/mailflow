@@ -820,6 +820,8 @@ function labelsSection() {
 // --- team ---------------------------------------------------------------------------
 
 let team = null; // the people, loaded when Team is shown
+let teamMailboxes = []; // the mailboxes a staff member can be given (/api/users/mailboxes)
+let accessOf = null; // the id of the person whose Mailboxes form is open
 
 function badge(text, cls = "") {
   return el("span", { class: `chip ${cls}`.trim(), text });
@@ -858,19 +860,59 @@ function teamSection() {
   });
   return [
     sectionHead("Team", "Who can sign in. Staff work the queue; admins also manage Settings and the team."),
-    el("ul", { class: "set-list" }, team.map(personRow)),
+    el("ul", { class: "set-list" }, team.flatMap((user) => [personRow(user), user.id === accessOf ? accessForm(user) : null])),
     panelLess("Add a person", form),
   ];
 }
 
 async function loadTeam() {
   try {
-    team = await api("/api/users");
+    [team, teamMailboxes] = await Promise.all([api("/api/users"), api("/api/users/mailboxes")]);
   } catch (error) {
     team = [];
     toast(error.message, true);
   }
   renderSettings();
+}
+
+function accessText(user) {
+  if (!user.mailboxes) return "All mailboxes";
+  return user.mailboxes.length === 1 ? `${user.mailboxes[0]} only` : `${user.mailboxes.length} mailboxes`;
+}
+
+// Which mailboxes a staff member sees: all (the default), or only those ticked. Admins see all.
+function accessForm(user) {
+  const names = [...new Set([...teamMailboxes, ...(user.mailboxes || [])])].sort();
+  const scope = (value, text) => el("label", { class: "check" },
+    el("input", { type: "radio", name: "scope", value, checked: (value === "all") === !user.mailboxes }), text);
+  const save = el("button", { type: "submit", class: "btn primary" }, "Save");
+  const choices = el("fieldset", { class: "access-choices", disabled: !user.mailboxes },
+    el("legend", { class: "sr-only", text: "Mailboxes" }),
+    names.length ? names.map((name) => el("label", { class: "check" },
+      el("input", { type: "checkbox", name: "mailbox", value: name, checked: !!user.mailboxes?.includes(name) }),
+      el("span", { class: `dot ${colourOf(name)}`, "aria-hidden": "true" }), name))
+      : el("p", { class: "muted small", text: "No mailboxes yet." }));
+  const form = el("form", { class: "set-form", novalidate: true, "aria-label": `Mailboxes ${user.name} sees` },
+    scope("all", "All mailboxes, also ones added later"),
+    scope("some", "Only these mailboxes:"),
+    choices,
+    errorLine(),
+    el("div", { class: "row-buttons" }, save,
+      el("button", { type: "button", class: "btn", onclick: () => { accessOf = null; renderSettings(); } }, "Cancel")));
+  form.addEventListener("change", () => { choices.disabled = form.scope.value === "all"; });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const mailboxes = form.scope.value === "all" ? null : [...form.querySelectorAll("input[name=mailbox]:checked")].map((box) => box.value);
+    attempt(form, save, "Saving…",
+      () => api(`/api/users/${user.id}/mailboxes`, { method: "PUT", body: { mailboxes } }),
+      async () => {
+        accessOf = null;
+        team = null;
+        renderSettings();
+        toast(mailboxes ? `${user.name} now sees only ${mailboxes.join(", ")}.` : `${user.name} sees every mailbox.`);
+      });
+  });
+  return el("li", { class: "access-panel" }, form);
 }
 
 function personRow(user) {
@@ -885,6 +927,10 @@ function personRow(user) {
     el("span", { class: "chips" }, badge(user.is_admin ? "Admin" : "Staff", user.is_admin ? "role" : ""), user.active ? null : badge("Disabled", "off")),
     el("span", { class: "chips set-row-meta" }, ways),
     el("span", { class: "row-actions" }, self ? el("span", { class: "muted small", text: "That's you" }) : [
+      user.is_admin ? null : el("button", {
+        type: "button", class: "btn small", title: user.mailboxes ? `Sees ${user.mailboxes.join(", ")}` : "Sees every mailbox",
+        "aria-expanded": String(accessOf === user.id), onclick: () => { accessOf = accessOf === user.id ? null : user.id; renderSettings(); },
+      }, icon("mail"), accessText(user)),
       el("button", { type: "button", class: "btn small", onclick: () => openReset(user) }, user.google_only ? "Set a password" : "Reset password"),
       el("button", {
         type: "button", class: user.active ? "btn small danger" : "btn small",

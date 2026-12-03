@@ -197,3 +197,23 @@ def test_labels_that_cannot_work_are_refused_on_the_page(page):
     page.get_by_role("button", name="Save labels").click()
     page.wait_for_selector(".labels-form .error:not([hidden])")
     assert "Keep “Other” in the topics" in page.locator(".labels-form .error").text_content()
+
+
+def test_narrow_a_person_to_one_mailbox_and_they_see_only_its_mail(page):
+    sign_in(page)
+    open_settings(page, "Team")
+    row = page.locator(".set-row", has_text="thabo@mailflow.example")
+    row.get_by_role("button", name="All mailboxes").click()
+    form = page.locator(".access-panel form")
+    hello = form.locator("input[name=mailbox][value='hello@']")
+    assert hello.is_disabled()  # All mailboxes is the default: nothing to tick yet
+    form.get_by_label("Only these mailboxes:").check()
+    hello.check()
+    form.get_by_role("button", name="Save").click()
+    page.wait_for_function("() => document.querySelector('#toast')?.textContent === 'Thabo Nkosi now sees only hello@.'")
+    assert row.get_by_role("button", name="hello@ only").is_visible()
+
+    sign_in(page, "thabo@mailflow.example")
+    inbox = page.evaluate("fetch('/api/inbox?view=all').then((r) => r.json())")
+    assert inbox["items"] and {item["mailbox"] for item in inbox["items"]} == {"hello@"}
+    assert page.locator(".item").count() == len(page.evaluate("fetch('/api/inbox').then((r) => r.json())")["items"])

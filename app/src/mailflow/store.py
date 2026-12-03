@@ -71,12 +71,21 @@ CREATE TABLE IF NOT EXISTS sorting (
     updated_by INTEGER REFERENCES users(id),
     updated_at REAL NOT NULL
 );
+-- Which mailboxes a staff member sees. No rows: every mailbox (as before this table existed).
+-- A narrowed person also has a row with mailbox '' (NARROWED), so removing their last
+-- mailbox leaves them seeing none, not suddenly all.
+CREATE TABLE IF NOT EXISTS user_mailboxes (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    mailbox TEXT NOT NULL,
+    PRIMARY KEY (user_id, mailbox)
+);
 """
 NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on them go a month later
 # Added after the first release: an existing users table gets the column on start.
 GOOGLE_SUB = "ALTER TABLE users ADD COLUMN google_sub TEXT"
 GOOGLE_SUB_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL"
 MAILBOX_IMAP = "ALTER TABLE mailboxes ADD COLUMN imap TEXT"
+NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
 BACKUPS_KEPT = 50
 
@@ -173,6 +182,29 @@ class Store:
         self._run("UPDATE users SET active = ? WHERE id = ?", (int(active), user_id))
         if not active:
             self.end_sessions_of(user_id)
+
+    # which mailboxes a person sees
+
+    def mailbox_access(self, user_id: int) -> frozenset[str] | None:
+        """The mailboxes this person sees; None: every mailbox (no rows, the default)."""
+        rows = self._run("SELECT mailbox FROM user_mailboxes WHERE user_id = ?", (user_id,))
+        return frozenset(row["mailbox"] for row in rows) - {NARROWED} if rows else None
+
+    def all_mailbox_access(self) -> dict[int, frozenset[str]]:
+        """mailbox_access for every narrowed person at once; people not in it see every mailbox."""
+        access: dict[int, set[str]] = {}
+        for row in self._run("SELECT user_id, mailbox FROM user_mailboxes"):
+            access.setdefault(row["user_id"], set()).add(row["mailbox"])
+        return {user_id: frozenset(names - {NARROWED}) for user_id, names in access.items()}
+
+    def set_mailbox_access(self, user_id: int, mailboxes: list[str] | None) -> None:
+        """Narrow a person to these mailboxes; None: every mailbox again."""
+        with self._lock, self._db:  # one transaction: committed whole, or rolled back
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM user_mailboxes WHERE user_id = ?", (user_id,))
+            if mailboxes is not None:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO user_mailboxes VALUES (?, ?)", [(user_id, name) for name in (NARROWED, *mailboxes)])
 
     # sessions
 
@@ -313,7 +345,9 @@ class Store:
         self._run("DELETE FROM mailboxes WHERE label = ? AND workflow_id IS NULL AND credential_id IS NULL", (label,))
 
     def drop_mailbox(self, label: str) -> None:
+        """A removed mailbox: gone from Settings, and from every person narrowed to it."""
         self._run("DELETE FROM mailboxes WHERE label = ?", (label,))
+        self._run("DELETE FROM user_mailboxes WHERE mailbox = ? AND mailbox != ?", (label, NARROWED))
 
     def smtp_labels(self) -> list[str]:
         return [row["label"] for row in self._run("SELECT label FROM mailboxes WHERE smtp IS NOT NULL ORDER BY label")]

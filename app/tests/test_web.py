@@ -142,6 +142,13 @@ def test_privacy_page_names_the_operator_and_contact_from_settings_escaped():
     assert '<a href="mailto:privacy@example.com">privacy@example.com</a>' in page
     assert '<a href="https://mailflow.example">mailflow.example</a>' in page
     assert "deleted, at the address above." in page
+    assert "Pages reach you through" not in page and "<!--cdn" not in page  # no carrier set: no line
+
+
+def test_privacy_page_names_the_network_carrier_only_where_one_is_set():
+    settings = dataclasses.replace(SETTINGS, cdn="Cloud <flare>")
+    page = TestClient(create_app(settings, FakeEngine(), Store(":memory:")), base_url=ORIGIN).get("/privacy").text
+    assert "<li>Pages reach you through Cloud &lt;flare&gt;, which carries" in page and "{{" not in page
 
 
 def test_the_welcome_page_offers_hosting_only_where_a_price_and_contact_are_set(world):

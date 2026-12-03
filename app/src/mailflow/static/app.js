@@ -623,11 +623,12 @@ function statusButtons(email) {
 function assignControl(email) {
   const current = assigneeOf(email);
   if (me.is_admin) {
-    const people = inbox?.people || []; // empty until the list has loaded
+    // Only people who see this email's mailbox (mailboxes null: all of them); empty until the list has loaded.
+    const people = (inbox?.people || []).filter((person) => !person.mailboxes || person.mailboxes.includes(email.mailbox));
     const select = el("select", {
       "aria-label": "Who has it", onchange: (event) => assign(email.id, event.target.value ? Number(event.target.value) : null),
     },
-      // A holder no longer on the team still shows, so "Nobody" can be picked to free the email.
+      // A holder no longer on the team (or no longer seeing this mailbox) still shows, so "Nobody" can be picked to free the email.
       current !== null && !people.some((person) => person.id === current)
         ? el("option", { value: String(current), text: personName(current), selected: true, disabled: true }) : null,
       el("option", { value: "", text: "Nobody", selected: current === null }),

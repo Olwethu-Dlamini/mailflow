@@ -570,6 +570,14 @@ body.settings-open .panes { display: none; }
 .set-row-main .muted { font-size: 12.5px; }
 .set-row-meta { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-row .dot { margin: 0 2px; }
+/* Team: the mailboxes a person sees, opened under their row */
+.access-panel { padding: 14px 14px 16px; border-top: 1px solid var(--line); background: var(--canvas); }
+.access-panel + .set-row { border-top: 1px solid var(--line); }
+.access-panel:last-child { border-radius: 0 0 12px 12px; }
+.access-panel label.check { margin-bottom: 8px; padding: 0; border: 0; }  /* not the status check's rows (.check below) */
+.access-choices { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 0 0 6px 24px; padding: 0; border: 0; min-width: 0; }
+.access-choices:disabled { opacity: .5; }
+.access-choices .dot { margin: 0; }
 /* the open form: a card with its own close button */
 .set-panel, .set-card { margin: 0 0 24px; padding: 18px 20px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .set-panel { border-color: var(--line-strong); box-shadow: var(--shadow-md); }
@@ -581,7 +589,7 @@ body.settings-open .panes { display: none; }
 .set-form label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
 .set-form label .hint, dialog label .hint { font-size: 12px; font-weight: 400; color: var(--faint); }
 .set-form label[hidden] { display: none; }
-.set-form input:not([type="checkbox"]), .set-form select, .model-browser input, dialog select {
+.set-form input:not([type="checkbox"], [type="radio"]), .set-form select, .model-browser input, dialog select {
   font: inherit; width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--radius);
   background: var(--bg); color: var(--text); transition: border-color .12s, box-shadow .12s;
 }

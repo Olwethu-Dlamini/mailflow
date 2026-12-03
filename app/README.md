@@ -123,7 +123,10 @@ workflow is changed, the app saves a copy of it (`n8n_backups`, the last 50).
 - **Team.** Who can sign in: name, email, role (**Staff** work the queue; **Admin** also Settings
   and the team), and how they sign in (password, Google). **Add person** with a first password
   (12+ characters; with Google sign-in on it may be left empty), **Reset password** (also removes a
-  Google link), **Disable** / **Enable**. Admins cannot disable themselves.
+  Google link), **Disable** / **Enable**. Admins cannot disable themselves. Each staff member's
+  **All mailboxes** button opens a choice: all mailboxes (the default, also ones added later) or
+  only the ones ticked. A narrowed person sees, counts, opens and answers only that mail, and can
+  only be given emails from it; to them the rest does not exist. Admins always see everything.
 
 IMAP passwords, AI keys and bot tokens go straight into n8n credentials, which n8n keeps
 encrypted; the app never stores them and n8n never hands them back, so no saved password or key is
@@ -399,6 +402,7 @@ next to an n8n that already runs (as on `ai`):
    | `MAILFLOW_TIME_ZONE` | no | The zone the page shows times in (default `Africa/Mbabane`); an unknown name stops start-up |
    | `MAILFLOW_OPERATOR`, `MAILFLOW_CONTACT` | no | Who runs this copy and their email, shown on the public privacy page `/privacy` |
    | `MAILFLOW_HOSTED_PRICE` | no | Only where hosting is sold: the price per person per month (`'$15'`); with `MAILFLOW_CONTACT`, the welcome page offers self-hosting and hosting |
+   | `MAILFLOW_CDN` | no | The network service pages pass through, named on `/privacy` (this compose file sets `Cloudflare`; empty elsewhere: not named) |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google": both or neither |

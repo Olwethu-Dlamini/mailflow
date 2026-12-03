@@ -105,6 +105,10 @@ class Reset(BaseModel):
     password: str
 
 
+class MailboxAccess(BaseModel):
+    mailboxes: list[str] | None  # None: every mailbox
+
+
 def _user_json(user: User) -> dict:
     return {
         "id": user.id, "email": user.email, "name": user.name, "is_admin": user.is_admin, "active": user.active,
@@ -127,9 +131,12 @@ def _pages() -> tuple[dict[str, str], str]:
     return pages, version
 
 
+CDN = re.compile(r"<!--cdn-->(.*?)<!--/cdn-->", re.S)
+
+
 def _privacy(page: str, settings: config.Settings) -> str:
-    """The privacy page with this copy's address, operator and contact (settings), HTML-escaped.
-    One pass over the {{…}} slots, so a value that looks like a slot is shown as typed."""
+    """The privacy page with this copy's address, operator, contact and network carrier (settings),
+    HTML-escaped. One pass over the {{…}} slots, so a value that looks like a slot is shown as typed."""
     email = html.escape(settings.contact_email)
     values = {
         "origin": html.escape(settings.site_origin),
@@ -137,7 +144,9 @@ def _privacy(page: str, settings: config.Settings) -> str:
         "operator": html.escape(settings.operator_name) if settings.operator_name else "the organisation that set it up",
         "ask": f'write to <a href="mailto:{email}">{email}</a>' if email else "ask the organisation that runs it",
         "where": "at the address above" if email else "from the organisation that runs it",
+        "cdn": html.escape(settings.cdn),
     }
+    page = CDN.sub(r"\1" if settings.cdn else "", page)  # the carrier's line only where there is one
     return re.sub(r"\{\{(\w+)\}\}", lambda slot: values[slot.group(1)], page)
 
 
@@ -277,6 +286,17 @@ def create_app(
             raise ApiError(403, "Only an admin can do this.")
         return user
 
+    def visible(user: User) -> frozenset[str] | None:
+        """The mailboxes whose email this person sees; None: all. Admins always see all."""
+        return None if user.is_admin else store.mailbox_access(user.id)
+
+    def _shows(seen: frozenset[str] | None, row: dict) -> bool:
+        return seen is None or row.get("mailbox") in seen
+
+    def _access_json(user: User, access: dict[int, frozenset[str]]) -> list[str] | None:
+        """What store.all_mailbox_access says this person sees, for the page; None: every mailbox."""
+        return None if user.is_admin or user.id not in access else sorted(access[user.id])
+
     # pages
 
     @app.get("/healthz")
@@ -302,7 +322,7 @@ def create_app(
             boot["inbox"] = await _inbox_json(q.get("view", "reply"), q.get("mailbox", ""), q.get("topic", ""), q.get("sender", ""), user)
             wanted = q.get("id", "")
             row = engine.cached_row(int(wanted)) if wanted.isascii() and wanted.isdigit() and len(wanted) <= 18 else None
-            if row is not None:
+            if row is not None and _shows(visible(user), row):
                 boot["email"] = _email_json(row)
         # As data, not script (the CSP runs none inline); "<" escaped so no text can close the tag.
         data = json.dumps(boot).replace("<", "\\u003c")
@@ -415,22 +435,32 @@ def create_app(
 
     # email
 
-    def _reply_labels() -> list[str]:
-        """Mailboxes the page can answer from: over SMTP set up by an admin, or Gmail through n8n."""
-        return sorted({*REPLY_MAILBOXES, *store.smtp_labels()})
+    def _reply_labels(seen: frozenset[str] | None = None) -> list[str]:
+        """Mailboxes the page can answer from: over SMTP set up by an admin, or Gmail through n8n;
+        only those `seen` (None: all)."""
+        return sorted(label for label in {*REPLY_MAILBOXES, *store.smtp_labels()} if seen is None or label in seen)
 
     async def _inbox_json(view: str, mailbox: str, topic: str, sender: str, user: User) -> dict:
         rows = await engine.recent_rows()
+        seen = visible(user)
+        if seen is not None:  # before the list is built, so its counts and filters know only this mail
+            rows = [row for row in rows if row.get("mailbox") in seen]
         labels = sorting.current(store.sorting_json())
         result = queue.build(
             rows, view, mailbox, topic, sender, datetime.now(UTC), store.assignments(), user.id,
             topics=labels.topic_names(), senders=labels.sender_names(),
         )
-        result["reply_mailboxes"] = _reply_labels()
+        result["reply_mailboxes"] = _reply_labels(seen)
         # An older list served while a fresh one is read: the page asks again in a moment.
         result["stale"] = engine.stale
-        # Who can hold an email (names for the avatars in the list, and for an admin's choice).
-        result["people"] = [{"id": u.id, "name": u.name} for u in store.list_users() if u.active]
+        # Who can hold an email (names for the avatars in the list, and for an admin's choice; an
+        # admin also gets the mailboxes each person sees, so the choice offers only those who see it).
+        people = [u for u in store.list_users() if u.active]
+        if user.is_admin:
+            access = store.all_mailbox_access()
+            result["people"] = [{"id": u.id, "name": u.name, "mailboxes": _access_json(u, access)} for u in people]
+        else:
+            result["people"] = [{"id": u.id, "name": u.name} for u in people]
         result["all_topics"] = labels.topic_names()  # what a person may set when the AI got the topic wrong
         return result
 
@@ -450,21 +480,23 @@ def create_app(
     async def inbox(view: str = "reply", mailbox: str = "", topic: str = "", sender: str = "", user: User = Depends(current_user)):
         return await _inbox_json(view, mailbox, topic, sender, user)
 
-    async def _row(row_id: int) -> dict:
+    async def _row(row_id: int, user: User) -> dict:
+        """The email, if this person may see it; one outside their mailboxes is "not found" too,
+        so nobody learns that it exists."""
         row = await engine.get_row(row_id)
-        if row is None:
+        if row is None or not _shows(visible(user), row):
             raise ApiError(404, "This email was not found. It may have been cleaned up after 90 days.")
         return row
 
     @app.get("/api/emails/{row_id}")
     async def email(row_id: RowId, user: User = Depends(current_user)):
-        return _email_json(await _row(row_id))
+        return _email_json(await _row(row_id, user))
 
     @app.post("/api/emails/{row_id}/status")
     async def set_status(row_id: RowId, body: StatusChange, user: User = Depends(current_user)):
         if body.to not in STATUSES:
             raise ApiError(400, "Unknown status.")
-        await _row(row_id)
+        await _row(row_id, user)
         await engine.set_status(row_id, body.to)
         _note(row_id, user, STATUS_DONE_TEXT[body.to])
         log.info("%s set email %d to %s", user.email, row_id, body.to)
@@ -475,7 +507,7 @@ def create_app(
         text = body.text.strip()
         if not text or len(text) > MAX_REPLY:
             raise ApiError(400, "Write a reply first (at most 20,000 characters).")
-        row = await _row(row_id)
+        row = await _row(row_id, user)
         saved = store.mailbox(row.get("mailbox") or "")
         if saved and saved.get("smtp"):
             await _reply_over_smtp(row, saved, text)
@@ -512,11 +544,14 @@ def create_app(
             log.warning("reply to email %d sent, but its status stayed: %s", row["id"], error)
 
     @app.get("/api/emails/{row_id}/activity")
-    def activity(row_id: RowId, user: User = Depends(current_user)):
+    async def activity(row_id: RowId, user: User = Depends(current_user)):
+        if visible(user) is not None:  # everyone else may read notes on an email n8n already cleaned up
+            await _row(row_id, user)
         return store.activity(row_id)
 
     @app.post("/api/emails/{row_id}/assign")
     async def assign(row_id: RowId, body: Assign, user: User = Depends(current_user)):
+        row = await _row(row_id, user)  # first: a hidden email answers 404, never "someone else has it"
         current = store.assignee(row_id)
         # Staff take an email or let theirs go; giving one away, or taking someone else's, is an admin's.
         if not user.is_admin and (body.user_id not in (None, user.id) or current not in (None, user.id)):
@@ -524,7 +559,8 @@ def create_app(
         target = store.user_by_id(body.user_id) if body.user_id is not None else None
         if body.user_id is not None and (target is None or not target.active):
             raise ApiError(400, "That account does not exist or is disabled.")
-        await _row(row_id)
+        if target is not None and not _shows(visible(target), row):
+            raise ApiError(400, f"{target.name} does not see the {row.get('mailbox')} mailbox. An admin can change that in Settings → Team.")
         if body.user_id == current:
             return {"assignee": current}
         if not store.set_assignee(row_id, body.user_id, clock(), expected=current):
@@ -543,7 +579,7 @@ def create_app(
             raise ApiError(400, "Unknown topic.")
         if body.priority is not None and body.priority not in queue.PRIORITIES:
             raise ApiError(400, "Priority is High, Medium or Low.")
-        row = await _row(row_id)
+        row = await _row(row_id, user)
         changes, said = {}, []
         if body.priority is not None and body.priority != row.get("priority"):
             changes["priority"] = body.priority
@@ -562,13 +598,48 @@ def create_app(
             reply_text = "marked it as needing a reply" if changes["needs_reply"] else "marked it as needing no reply"
             text = f"{text}, and {reply_text}" if text else reply_text
         _note(row_id, user, text)
-        return _email_json(await _row(row_id))
+        return _email_json(await _row(row_id, user))
 
     # accounts (admins)
 
     @app.get("/api/users")
     def users(admin: User = Depends(admin_user)):
-        return [_user_json(u) for u in store.list_users()]
+        access = store.all_mailbox_access()
+        return [{**_user_json(u), "mailboxes": _access_json(u, access)} for u in store.list_users()]
+
+    @app.get("/api/users/mailboxes", dependencies=[Depends(admin_user)])
+    async def mailbox_names():
+        """The mailboxes a person can be given: those set up here, and any that emails came from
+        (a collector made by hand in n8n has no row in the app)."""
+        return await _mailbox_names()
+
+    async def _mailbox_names() -> list[str]:
+        try:
+            rows = await engine.recent_rows()
+        except EngineDown:  # n8n away: the mailboxes set up here can still be chosen
+            rows = []
+        return sorted({*store.mailboxes(), *(row["mailbox"] for row in rows if row.get("mailbox"))})
+
+    @app.put("/api/users/{user_id}/mailboxes")
+    async def set_mailboxes(user_id: int, body: MailboxAccess, admin: Annotated[User, Depends(admin_user)]):
+        person = store.user_by_id(user_id)
+        if person is None:
+            raise ApiError(404, "No such account.")
+        if person.is_admin:
+            raise ApiError(400, "Admins always see every mailbox.")
+        mailboxes = body.mailboxes
+        if mailboxes is not None:
+            mailboxes = sorted(set(mailboxes))
+            if not mailboxes:
+                raise ApiError(400, "Choose at least one mailbox, or All mailboxes.")
+            # A mailbox the person already has may stay even when no email of it is left.
+            known = {*await _mailbox_names(), *(store.mailbox_access(person.id) or ())}
+            unknown = [name for name in mailboxes if name not in known]
+            if unknown:
+                raise ApiError(400, f"Unknown mailbox: {', '.join(unknown)}.")
+        store.set_mailbox_access(person.id, mailboxes)
+        log.info("%s set the mailboxes of %s to %s", admin.email, person.email, mailboxes or "all")
+        return {"id": person.id, "mailboxes": mailboxes}
 
     @app.post("/api/users")
     def add_user(body: NewUser, admin: User = Depends(admin_user)):

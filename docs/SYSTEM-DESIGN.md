@@ -224,10 +224,30 @@ Partly. What is split cleanly, and what is not yet:
 | Give any email to anyone, or take one off someone | no | yes |
 | Change their own password | yes | yes |
 | Settings: mailboxes, AI model, alerts, health check | no | yes |
-| Team: add people, reset passwords, disable or enable | no | yes (not their own account) |
+| Team: add people, reset passwords, disable or enable, choose who sees which mailbox | no | yes (not their own account) |
+| See every mailbox's email | unless an admin narrowed them | always |
 
 The rule is checked on the server (`admin_user` in `web.py`; the take/give rule in `assign`). The
 Settings menu item is hidden from staff, but the server refuses them either way (403).
+
+### Who sees which mailbox
+
+By default everyone sees every mailbox. An admin can narrow a staff member to some mailboxes
+(**Settings → Team → All mailboxes**, `PUT /api/users/{id}/mailboxes`); it is kept in the app's
+SQLite (`user_mailboxes`: no rows for a person means every mailbox, so a copy that never uses it
+behaves as before). Admins always see every mailbox. One gate, `visible(user)` in `web.py`, decides:
+
+- The list is filtered before `queue.build`, so the counts, the Mailbox / Topic / Sender filters and
+  the list embedded in the page only know the mail that person sees; Mine too (an email they hold
+  stops showing when its mailbox is taken away).
+- Every per-email route goes through `_row`: open, status, reply, labels, assign and activity. An
+  email of another mailbox answers 404 with the same words as one that does not exist.
+- Assigning: the admin's "Who has it" offers only people who see that email's mailbox, and the server
+  refuses giving it to anyone else (400).
+- The mailboxes to choose from: those set up in Settings and any that emails came from (a collector
+  made by hand in n8n has no row in the app). Removing a mailbox in Settings takes it off everyone
+  narrowed to it; someone left with none sees nothing rather than everything (a marker row, mailbox
+  `''`, says the person is narrowed).
 
 ### Collecting mail
 
@@ -369,7 +389,8 @@ saved in the app (`n8n_backups`, the last 50).
 - **Alerts.** The Telegram chat id and bot; a new bot token sends a test message first. Saved into
   the Telegram nodes of Process email and Errors.
 - **Team.** The people, their role (Staff or Admin) and how they sign in (password, Google); add a
-  person, reset a password, disable or enable. An admin cannot disable themselves.
+  person, reset a password, disable or enable, and which mailboxes a staff member sees (all, or the
+  ones ticked; see "Who sees which mailbox"). An admin cannot disable themselves.
 
 ### Alerts
 

@@ -61,6 +61,7 @@ rebuilt with `bash deck/video/make.sh`; what the videos say is in `deck/video/na
 | 21 | **Labels**: pick "Customer support", **Use this set**, rename a topic | "The topics and rules are ours to set: start from a set for our kind of team, then adjust. Saving keeps a copy first." |
 | 22 | **Alerts** | "High-priority emails and errors go to a Telegram chat." |
 | 23 | **Team**: add a person, then Disable | "Add people as staff or admin, reset a password, switch an account off." |
+| 24 | **Team**: Thabo's **All mailboxes** → Only these: hello@ → **Save** | "Each person can be limited to some mailboxes: they never see the rest, and nobody can hand them an email from it." |
 
 ## 4. How it is built (1 minute)
 

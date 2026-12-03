@@ -10,6 +10,9 @@ services:
     image: mailflow-app:latest
     container_name: mailflow
     env_file: .env
+    environment:
+      # This deployment sits behind Cloudflare (srv1's tunnel); the privacy page says so. Override in .env.
+      MAILFLOW_CDN: ${MAILFLOW_CDN:-Cloudflare}
     ports:
       - "${MAILFLOW_BIND:-10.0.0.31}:${MAILFLOW_PORT:-3100}:8000"
     volumes:
