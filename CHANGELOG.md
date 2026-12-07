@@ -4,6 +4,14 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **The AI on your own server answers about four times faster**: the Ollama model now stays loaded
+  (`keepAlive: -1m`) instead of being unloaded after a few idle minutes (5 by default), so an email no
+  longer waits for it to load, and Ollama reuses the instructions it already read. Measured on a
+  4-core server with Mistral: 102 s → 25 s an email. It holds the model's memory (about 5 GB for
+  Mistral) for good. New installs and Settings → AI model (choosing Ollama) set it; an existing
+  install gets it by choosing Ollama there once more, or in n8n (Ollama Chat Model → Options → Keep
+  Alive `-1m`).
+
 ## 1.3.1 - 2026-12-07
 
 - **No more emails saved twice**: n8n can hand one email over twice while the first run still waits

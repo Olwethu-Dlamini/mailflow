@@ -320,7 +320,8 @@
       "parameters": {
         "model": "mistral:latest",
         "options": {
-          "temperature": 0
+          "temperature": 0,
+          "keepAlive": "-1m"
         }
       },
       "credentials": {

@@ -9,7 +9,7 @@ type. When every line below is ticked, MailFlow is live. Design:
 ## What you need
 
 - Lessons 1-9 done.
-- Your helper, for the server items (Caddy rule, `OLLAMA_KEEP_ALIVE`, exports).
+- Your helper, for the server items (Caddy rule, exports).
 - About one hour.
 
 ## Steps
@@ -25,7 +25,7 @@ Go down the table. Tick each line only when you have looked at it yourself.
 | 5 | Every Execute Sub-workflow: **Wait For Sub-Workflow Completion** off | All collectors | ☐ |
 | 6 | Page password set: both page Webhooks use **Basic Auth** `MailFlow page login`, with a long password | Inbox page, Email page (both triggers) | ☐ |
 | 7 | **Caddy rule decided** (D6): tailnet only → the rule blocking `/webhook/mailflow*` from the internet is in place and tested from outside the tailnet | Helper, srv1 | ☐ |
-| 8 | **`OLLAMA_KEEP_ALIVE` decided**: `30m` in `/opt/automation/.env` and redeployed, or knowingly left at `2m` | Helper, server `ai` | ☐ |
+| 8 | **The AI model stays loaded**: in n8n, Process email's Ollama model node has Options → Keep Alive `-1m` (new installs and Settings → AI model set it) | Helper, n8n | ☐ |
 | 9 | Test rows deleted from `MailFlow emails` (`mailbox` = `test@` and other tests) | Data tables | ☐ |
 | 10 | No throwaway workflows left (`Practice · delete me`, `MailFlow · error test`); the `Work email · Telegram (backup)` copy kept **inactive** | Overview | ☐ |
 | 11 | **Exports saved** to the private `n8n-chatbot` repo: add `"MailFlow": "mailflow"` to the project list in `tools/n8n-sync.py`, run it, check the `mailflow/` folder has every MailFlow workflow, and that the files name credentials only (no passwords) | Private repo, with your helper | ☐ |
@@ -54,7 +54,7 @@ All 12 lines ticked; every end-to-end test passed.
 |---|---|---|
 | Is mail arriving? | Inbox page, **Everything** view: the newest email is at the top | Older than you expect for a working day: check **Executions** for failures |
 | Failures | Telegram error messages; n8n → **Executions** (only failed runs are kept on this server) | Any repeated error: fix the node it names |
-| AI speed | How long emails take to appear in busy mornings | Often more than ~10 minutes behind: raise `OLLAMA_KEEP_ALIVE`, add rules, or consider a cloud model (D3/D4) |
+| AI speed | How long emails take to appear in busy mornings | Often more than ~10 minutes behind: add rules, or consider a cloud model (D3/D4) |
 | Sorting quality | Skim types, priorities and moods daily | The same kind of email keeps landing wrong (e.g. a real complaint as P3): sharpen the `type` or `priority` `description` in the schema (lesson 2) |
 | Rules catching too much | **Everything** view, filter Type **Marketing** / **Notification**: anything important there? | Narrow the `Obvious mail?` conditions |
 | Duplicates | Same email twice in the list | Check `message_id` is filled in that collector |

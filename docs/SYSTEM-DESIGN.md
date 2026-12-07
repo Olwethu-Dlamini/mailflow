@@ -880,9 +880,12 @@ is shared with the other AI workflows on `ai`. A cloud provider removes the queu
 sending the email text out.
 
 **Keep the model loaded.** The server unloads Mistral after 2 idle minutes
-(`OLLAMA_KEEP_ALIVE=2m`), so a quiet gap costs the next email about 70 extra seconds. For
-MailFlow, raise it to `30m` in `/opt/automation/.env`: Mistral then holds about 5 GB of the VM's
-12 GB while mail keeps arriving (the VM uses about 2 GB without it).
+(`OLLAMA_KEEP_ALIVE=2m`), and Ollama after 5 by default, so nearly every email paid the load. Now
+the Ollama node asks to keep it loaded (`keepAlive: -1m`, which overrides the server's
+setting): Mistral then holds about 5 GB of the VM's 12 GB for good. Measured on `ai` on 2026-12-07
+with the live instructions: the first email took 102 s (39 s load, 41 s reading 772 tokens, 22 s
+answering); the next, with the model loaded, 25 s (no load, 3.6 s reading, since Ollama reuses the
+instructions it read for the email before, and 21 s answering).
 
 ## 6. Logins and setup per provider
 
@@ -980,7 +983,7 @@ The detail is under [How each thing is handled](#how-each-thing-is-handled); in 
 
 | Risk | Effect | What we do |
 |---|---|---|
-| Morning peak of mail with local Mistral | Emails wait in a queue before they appear | Rules first; `OLLAMA_KEEP_ALIVE=30m`; a cloud model from Settings if it stays behind |
+| Morning peak of mail with local Mistral | Emails wait in a queue before they appear | Rules first; the model stays loaded (`keepAlive: -1m`, §5); a cloud model from Settings if it stays behind |
 | Gmail OAuth consent screen left in *Testing* | The Gmail sign-in in n8n expires every 7 days; Gmail replies stop | Publish the consent screen (DEPLOY-STEPS §8); a failing Reply run goes to Telegram |
 | Microsoft 365 tenant blocks password IMAP/SMTP (Microsoft turns off password SMTP for existing tenants at the end of December 2026) | A Microsoft mailbox added in Settings stops collecting or replying | The Entra app-only collector (§6, planned); errors go to Telegram, the health line shows it |
 | Data table fills up | Inserts fail, the error alert fires | 90-day cleanup; raise the limit to 1 GiB |

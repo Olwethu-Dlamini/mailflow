@@ -147,7 +147,7 @@ class FakeN8n:
             "cred-secret": {"name": "MailFlow app secret", "type": "httpHeaderAuth", "data": {"name": "X-MailFlow-Secret", "value": "demo"}},
         }
         model = {"name": "Ollama Chat Model", "type": "@n8n/n8n-nodes-langchain.lmChatOllama", "typeVersion": 1,
-                 "position": [300, 200], "parameters": {"model": "mistral:latest", "options": {"temperature": 0}},
+                 "position": [300, 200], "parameters": {"model": "mistral:latest", "options": {"temperature": 0, "keepAlive": "-1m"}},
                  "credentials": {"ollamaApi": {"id": "cred-ollama", "name": "Ollama (local)"}}}
         self.workflows = {
             PROCESS_ID: {
