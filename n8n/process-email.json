@@ -335,7 +335,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        1320,
+        1540,
         0
       ],
       "parameters": {
@@ -362,7 +362,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1540,
+        1760,
         0
       ],
       "parameters": {
@@ -396,7 +396,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        1760,
+        1980,
         -20
       ],
       "parameters": {
@@ -579,6 +579,36 @@
         },
         "options": {}
       }
+    },
+    {
+      "id": "de70f191-6ff7-4cb3-bee3-a8e1efd17d6a",
+      "name": "Still new?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "MAILFLOW_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "MailFlow emails"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        }
+      }
     }
   ],
   "connections": {
@@ -642,7 +672,7 @@
       "main": [
         [
           {
-            "node": "Save email",
+            "node": "Still new?",
             "type": "main",
             "index": 0
           }
@@ -653,7 +683,7 @@
       "main": [
         [
           {
-            "node": "Save email",
+            "node": "Still new?",
             "type": "main",
             "index": 0
           }
@@ -709,6 +739,17 @@
         [
           {
             "node": "Telegram alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still new?": {
+      "main": [
+        [
+          {
+            "node": "Save email",
             "type": "main",
             "index": 0
           }

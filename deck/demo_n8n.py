@@ -96,7 +96,7 @@ COLUMN_TYPES = ("string", "number", "boolean", "date")
 
 
 def _saving(name: str) -> dict:
-    """The export's insert node, saving into EMAILS_TABLE."""
+    """An export node on the emails table (the insert node, the check before it), on EMAILS_TABLE."""
     (node,) = _exported(name)
     node["parameters"]["dataTableId"]["value"] = EMAILS_TABLE
     return node
@@ -154,9 +154,12 @@ class FakeN8n:
                 "id": PROCESS_ID, "name": "MailFlow · Process email", "active": True,
                 "settings": {"executionOrder": "v1", "errorWorkflow": ERRORS_ID},
                 "nodes": [*_exported("Sort with AI"), model, *_exported("Rule tags", "Obvious mail?"), _telegram("Telegram alert"),
-                          *_exported("When Executed by Another Workflow", "AI tags"), _saving("Save email")],
+                          *_exported("When Executed by Another Workflow", "AI tags"), _saving("Still new?"), _saving("Save email")],
                 "connections": {"Ollama Chat Model": {"ai_languageModel": [[
-                    {"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}},
+                    {"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]},
+                    "Rule tags": {"main": [[{"node": "Still new?", "type": "main", "index": 0}]]},
+                    "AI tags": {"main": [[{"node": "Still new?", "type": "main", "index": 0}]]},
+                    "Still new?": {"main": [[{"node": "Save email", "type": "main", "index": 0}]]}},
             },
             ERRORS_ID: {"id": ERRORS_ID, "name": "MailFlow · Errors", "active": True, "settings": {"executionOrder": "v1"},
                         "nodes": [_telegram("Telegram error alert")], "connections": {}},

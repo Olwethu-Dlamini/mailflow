@@ -12,7 +12,7 @@ When you are done the canvas looks like this:
 
 ```
 When Executed by Another Workflow → Has message id? → Already saved? → Obvious mail? ─true──→ Rule tags ─────────────────────────┐
-                                                                                   └false─→ Sort with AI ─→ Email + AI answer → AI tags ┴→ Save email → P1? ─true→ Telegram alert
+                                                                                   └false─→ Sort with AI ─→ Email + AI answer → AI tags ┴→ Still new? → Save email → P1? ─true→ Telegram alert
                                                                                         └──────────────────↗        ↑
                                                                                                          Ollama Chat Model (under Sort with AI)
 ```
@@ -181,8 +181,11 @@ When Executed by Another Workflow → Has message id? → Already saved? → Obv
 12. Add a **Data Table** node. Rename it `Save email`. **Operation**: **Insert**. **Data table**:
     `MailFlow emails`. **Mapping Column Mode**: **Map Automatically**. This copies every field
     whose name equals a column name, which is why steps 7 and 11 used the exact column names.
-13. Connect **both** `Rule tags` and `AI tags` into `Save email` (drag from each node's output
-    dot to the same input).
+13. Add another **Data Table** node before it. Rename it `Still new?`. Set it up like `Already
+    saved?` (**If Row Does Not Exist**, `message_id` equals `{{ $json.message_id }}`). Connect
+    **both** `Rule tags` and `AI tags` into `Still new?` (drag from each node's output dot to the
+    same input), and `Still new?` into `Save email`. n8n can hand one email over twice while the
+    first run still waits for the AI; this second look stops the later run instead of saving it again.
 14. After `Save email` add an **If** node `P1?` with one condition:
     `{{ $json.priority }}` **String → is equal to** `P1`.
 
