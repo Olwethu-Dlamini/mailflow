@@ -1,6 +1,8 @@
 # A tag like v1.2.0: the app's image for amd64 and arm64 on GitHub's registry
-# (ghcr.io/olwethu-dlamini/mailflow:1.2.0 and :latest, which install/install.sh uses), and a GitHub
-# release with that version's part of CHANGELOG.md.
+# (ghcr.io/olwethu-dlamini/mailflow:1.2.0 and :latest, which install/install.sh uses), with an SBOM
+# and build provenance attached, and a GitHub release with that version's part of CHANGELOG.md.
+# Nothing is pushed when Trivy finds a critical vulnerability that has a fix (update the base image
+# or the dependency, then tag again).
 name: Release
 
 on:
@@ -35,13 +37,32 @@ jobs:
             org.opencontainers.image.title=MailFlow
             org.opencontainers.image.description=A shared inbox for teams that answer email together
             org.opencontainers.image.licenses=AGPL-3.0-only
-      - uses: docker/build-push-action@v6
+      - name: Build for the scan (amd64, not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          platforms: linux/amd64
+          load: true
+          tags: mailflow:scan
+          cache-from: type=gha
+      # Pinned by commit: this action's tags were rewritten in a supply-chain attack in March 2026.
+      - name: Scan the image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: mailflow:scan
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Build and push (amd64 and arm64, with SBOM and provenance)
+        uses: docker/build-push-action@v6
         with:
           context: app
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

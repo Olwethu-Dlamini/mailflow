@@ -135,4 +135,31 @@ rollback; the emails themselves live in n8n and are not touched.
 
 - Google Cloud console: **publish** the OAuth consent screen. While it is in Testing, the Gmail
   sign-in in n8n expires every 7 days and the Gmail collector and replies stop.
-- Copy `/var/backups/mailflow` off the server now and then: it holds the key to the saved SMTP passwords.
+- Copy `/var/backups/mailflow` off the server: it holds the key to the saved SMTP passwords. Once
+  set up, every backup does it: root on `ai` needs an SSH key that the backup host accepts
+  (`sudo ssh-keygen -t ed25519`, add `/root/.ssh/id_ed25519.pub` there, then
+  `sudo ssh backup@other-host true` once to accept its host key), and in `/opt/mailflow/app/.env`
+  `MAILFLOW_BACKUP_COPY=backup@other-host:mailflow/`. The nightly backup and the one before each
+  deploy then copy the folder there with rsync (prune that side yourself); a failed copy is reported
+  but does not stop a deploy. Check with `sudo bash /opt/mailflow/app/deploy/backup.sh`.
+
+## 9. Optional: run the released image instead of building
+
+By default `ai` builds the app from the code it pulled (`docker compose up -d --build`). To run the
+image the release workflow published instead (built on GitHub, the one self-hosters get; from the
+next release on also scanned by Trivy, with an SBOM), add to `/opt/mailflow/app/.env`:
+
+```bash
+MAILFLOW_IMAGE=ghcr.io/olwethu-dlamini/mailflow:1.2.1
+```
+
+Then step 3 as usual: `ai-deploy.sh` prints `==> Pulling the released image …`, pulls it and starts
+it without building (no build on `ai`: faster, and less memory and disk). To update, change the
+version in that line (the releases are on GitHub) and run step 3 again. `git pull` still brings the
+scripts and the compose file from `main`; the app itself is the image's version.
+
+Rollback (step 7) puts back exactly the image that ran before the deploy (recorded by its digest in
+`/var/backups/mailflow/last-deploy`), with the data and settings as before. Remove the line to go
+back to building on `ai`; rolling back past that point builds the old version again, as before.
+
+Check what runs: `sudo docker inspect -f '{{.Config.Image}}' mailflow`.

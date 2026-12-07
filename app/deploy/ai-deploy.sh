@@ -8,6 +8,8 @@
 #   MAILFLOW_REPO  the repository to clone on a first deploy (default: the owner's GitHub repo)
 #   MAILFLOW_DIR   where it is cloned (default /opt/mailflow)
 #   MAILFLOW_SITE  the public address checked at the end (default: SITE_ORIGIN in the settings)
+#   MAILFLOW_IMAGE a released image to run instead of building one here, like
+#                  ghcr.io/olwethu-dlamini/mailflow:1.2.1 (default: the settings' MAILFLOW_IMAGE, else build)
 # MAILFLOW_BIND, MAILFLOW_PORT and AUTOMATION_NETWORK are read like docker compose reads them: from
 # the command line, else from the settings, else 10.0.0.31, 3100 and automation_default.
 set -euo pipefail
@@ -77,7 +79,17 @@ if ! grep -q '^MAILFLOW_SECRET_KEY=..*' "$DIR/app/.env"; then
 fi
 
 cd "$DIR/app"
-docker compose up -d --build
+# A released image is pulled and run as it is (the code pulled above still brings the compose file
+# and these scripts); without one the app is built here from that code.
+IMAGE=${MAILFLOW_IMAGE:-$(file_setting MAILFLOW_IMAGE "")}
+if [ -n "$IMAGE" ]; then
+  export MAILFLOW_IMAGE=$IMAGE
+  echo "==> Pulling the released image $IMAGE"
+  docker pull "$IMAGE"
+  docker compose up -d --no-build
+else
+  docker compose up -d --build
+fi
 
 echo "==> Waiting for the app to report healthy"
 for _ in $(seq 1 30); do

@@ -71,21 +71,63 @@ version and starts everything again. [CHANGELOG.md](../CHANGELOG.md) says what c
 
 ## Back up and restore
 
-`update.sh` backs up before each update. For a backup at any time:
+```sh
+cd mailflow/install
+./backup.sh
+```
+
+It stops n8n and the app for a few seconds (their databases are copied at rest), packs both Docker
+volumes to `install/backups/` (`n8n_data-DATE.tar.gz`, `mailflow_data-DATE.tar.gz`) with copies of
+the settings (`env-DATE`, `mailflow-env-DATE`), starts them again, and keeps the newest 7
+(`MAILFLOW_BACKUP_KEEP` in `install/.env` changes that). `update.sh` makes the same backup before
+each update. The backups are readable only by you: they hold the mail and the keys.
+
+Every night at 03:15, in the crontab of the user who installed MailFlow (`crontab -e`; that user
+must be able to run `docker`):
+
+```cron
+15 3 * * * /home/you/mailflow/install/backup.sh >> /home/you/mailflow-backup.log 2>&1
+```
+
+### Off the server
+
+A backup on the server's own disk is lost with the server. Add to `install/.env`:
+
+```sh
+MAILFLOW_BACKUP_COPY=backup@other-host:mailflow/
+```
+
+and every backup copies `install/backups/` there with rsync over SSH (any rsync target works, like a
+mounted disk at `/mnt/backup/mailflow/`). Set the SSH side up once, as the user cron runs as:
+`ssh-keygen -t ed25519`, `ssh-copy-id backup@other-host`, then `ssh backup@other-host true` to accept
+its host key (cron cannot answer that question). The other side keeps everything it receives: prune
+it there (e.g. `find ~/mailflow -type f -mtime +30 -delete` in that user's crontab). When only the
+copy fails, `backup.sh` exits 3; the backup on the server is complete.
+
+Without `N8N_ENCRYPTION_KEY` (in `env-DATE`) n8n cannot read its saved logins, and without
+`MAILFLOW_SECRET_KEY` (in `mailflow-env-DATE`) the SMTP passwords must be entered again: keep the
+copy as safe as the server.
+
+### Restore
+
+With the date stamp of the backup to go back to (from its file names):
 
 ```sh
 cd mailflow/install
+stamp=20261203-031500
 docker compose stop n8n mailflow
 for v in n8n_data mailflow_data; do
-  docker run --rm -v mailflow_$v:/from:ro -v "$PWD/backups:/to" alpine tar -czf /to/$v-$(date +%F).tar.gz -C /from .
+  docker run --rm -v mailflow_$v:/to -v "$PWD/backups:/from:ro" alpine \
+    sh -c "find /to -mindepth 1 -delete && tar -xzf /from/$v-$stamp.tar.gz -C /to"
 done
 docker compose start n8n mailflow
 ```
 
-Keep the backups and a copy of `install/.env` and `install/mailflow.env` somewhere else: without
-`N8N_ENCRYPTION_KEY` n8n cannot read its saved logins, and without `MAILFLOW_SECRET_KEY` the SMTP
-passwords must be entered again. To restore, stop the two services, empty each volume and unpack its
-backup into it the same way (`tar -xzf … -C /to`), then start them.
+Everything done in MailFlow and n8n since that backup is lost. On a new server: clone the repository, put the backups in
+`install/backups/`, copy `env-$stamp` to `install/.env` and `mailflow-env-$stamp` to
+`install/mailflow.env` (`chmod 600` both), run `docker compose up --no-start` in `install/` (it makes
+the volumes), restore as above, then `docker compose up -d`. Point the DNS at the new server; Caddy
+fetches a new certificate by itself.
 
 ## Behind Cloudflare or another proxy
 

@@ -20,7 +20,7 @@ for volume in n8n_data mailflow_data; do
 done
 cp .env "backups/env-${stamp}"
 cp mailflow.env "backups/mailflow-env-${stamp}"
-ls -1t backups/n8n_data-*.tar.gz | tail -n +8 | while read -r old; do
+printf '%s\n' backups/n8n_data-*.tar.gz | sort -r | tail -n +8 | while read -r old; do  # newest first: the stamps sort by name
   rm -f "$old" "backups/mailflow_data-${old#backups/n8n_data-}"
 done
 echo "Backed up to backups/*-${stamp}*"

@@ -2,12 +2,14 @@
 # It joins that stack's network (AUTOMATION_NETWORK) so it reaches n8n as http://n8n:5678; n8n's own
 # port is not needed. Published only on MAILFLOW_BIND:MAILFLOW_PORT (default 10.0.0.31:3100, ai's LAN
 # address, for srv1's Caddy), so it is not reachable around the proxy and Cloudflare. All three are
-# read from .env or the shell; secrets come from .env (see .env.example).
+# read from .env or the shell; secrets come from .env (see .env.example). MAILFLOW_IMAGE in .env (like
+# ghcr.io/olwethu-dlamini/mailflow:1.2.1) runs that released image; deploy/ai-deploy.sh then pulls it
+# instead of building (a manual `up --build` would build the code here under that name).
 
 services:
   mailflow:
     build: .
-    image: mailflow-app:latest
+    image: ${MAILFLOW_IMAGE:-mailflow-app:latest}
     container_name: mailflow
     env_file: .env
     environment:
@@ -27,7 +29,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cpus: 0.5
-    mem_limit: 128m
+    mem_limit: 256m  # 128m ran out at about 3,000 emails with 20 people signed in (load lab: RSS about 150 MB)
     pids_limit: 128
     restart: unless-stopped
     # The log names who changed which email (docs/DATA-PROTECTION.md): keep it small and short-lived.

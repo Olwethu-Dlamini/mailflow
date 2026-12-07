@@ -55,6 +55,8 @@ MAILFLOW_BASE_DOMAIN=mailflow.22112002.xyz  # customers get NAME.<this> unless a
 MAILFLOW_SUBNET_PREFIX=10.57                # change only if 10.57.x.x clashes with a network you use
 MAILFLOW_BACKUP_KEEP=7                      # backups kept per customer
 MAILFLOW_BACKUP_COPY=backup@other-host:mailflow/   # rsync target for an off-server copy
+MAILFLOW_PRICE=4.50                        # price per person per month, for billing.sh (section 11)
+MAILFLOW_CURRENCY=EUR                      # shown in billing.sh's headings
 ```
 
 Set them before the first customer: `MAILFLOW_SUBNET_PREFIX` and the ports are written into
@@ -172,6 +174,13 @@ Every night, in root's crontab (`crontab -e`):
 ```
 
 Keep the off-server copy: the backups hold the customers' keys and mail, on the same disk as the data.
+Set it up once: a backup host (another server, or a storage box that takes rsync over SSH) with a
+user for it, root's key on that user (`sudo ssh-keygen -t ed25519`, then add `/root/.ssh/id_ed25519.pub`
+to its `~/.ssh/authorized_keys`), and one manual `sudo ssh backup@other-host true` to accept its host
+key (cron cannot answer that question). Then `MAILFLOW_BACKUP_COPY=backup@other-host:mailflow/` in
+`hosting.env`. That side only grows: prune it there, e.g. in that user's crontab
+`0 5 * * * find ~/mailflow -type f -mtime +30 -delete`. A failed copy makes `backup-all.sh` exit
+non-zero (its log says `failed: copy-to-…`); the backups on this server are complete either way.
 
 ## 7. Restore a customer
 
@@ -209,8 +218,32 @@ switch (for example [healthchecks.io](https://healthchecks.io)) that alerts you 
 */5 * * * * /opt/mailflow/tools/hosting/status.sh > /var/log/mailflow-status.log 2>&1 && curl -fsS -m 10 https://hc-ping.com/YOUR-UUID > /dev/null
 ```
 
-An outside uptime service (UptimeRobot, Better Stack, …) watching `https://NAME.mailflow.22112002.xyz/healthz`
-for each customer also catches the server or its network being down.
+### From outside
+
+`status.sh` runs on the server, so it cannot tell you the server itself is gone. `tools/uptime/check.sh`
+asks each address from somewhere else: `GET /healthz` must answer 200 with `{"ok":true}` within 15
+seconds (`MAILFLOW_UPTIME_TIMEOUT`), and the certificate must stay valid for more than 14 more days
+(`MAILFLOW_UPTIME_DAYS`), so a Caddy renewal that stopped working shows two weeks ahead. It exits 1
+when any address fails.
+
+```sh
+tools/uptime/check.sh https://acme.mailflow.22112002.xyz https://beta.mailflow.22112002.xyz
+```
+
+GitHub runs it every 10 minutes (`.github/workflows/uptime.yml`, free for a public repository):
+
+1. In the repository on GitHub: **Settings > Secrets and variables > Actions > Variables**, add
+   `UPTIME_URLS` with every customer's address, separated by spaces. Without it the workflow does
+   nothing (so forks stay quiet).
+2. Optional, for a Telegram message: under **Secrets**, add `TELEGRAM_BOT_TOKEN` and
+   `TELEGRAM_CHAT_ID` (the same bot as MailFlow's alerts will do).
+3. A failed check fails the run, and GitHub emails whoever last changed the workflow's schedule
+   (Settings > Notifications > Actions must allow it). Every run while a site is down sends again.
+
+GitHub may start a scheduled run some minutes late when it is busy, and pauses schedules in a
+repository with no commits for 60 days: re-enable it under **Actions > Uptime** then. Any cron on
+another machine can run the same script, or an uptime service (UptimeRobot, Better Stack, …) can
+watch `https://NAME.mailflow.22112002.xyz/healthz`.
 
 ## 9. Removing a customer
 
@@ -232,7 +265,7 @@ after start-up):
 | | Memory |
 |---|---|
 | n8n | about 410 MB each |
-| app | about 46 MB each (capped at 128 MB) |
+| app | about 46 MB each (capped at 256 MB) |
 | shared Caddy | about 17 MB, once |
 
 So about 460 MB per idle customer. [INFERENCE] With mailboxes and the AI working, plan on about
@@ -240,7 +273,28 @@ So about 460 MB per idle customer. [INFERENCE] With mailboxes and the AI working
 the system. n8n is the large part, and it grows while workflows run. CPU is low: polling mailboxes
 and calling a hosted AI.
 
-## 11. Security notes
+## 11. Billing
+
+```sh
+tools/hosting/billing.sh 4.50          # at 4.50 per person per month
+tools/hosting/billing.sh 4.50 --csv    # the same for a spreadsheet
+tools/hosting/billing.sh               # at MAILFLOW_PRICE from hosting.env
+```
+
+For each customer: the people who can sign in now (their accounts that are not disabled, read with
+`customer.sh NAME exec -T mailflow mailflow user list`; deleted accounts are gone), the price per
+person and the month's amount, then the totals. A customer with a price of their own gets
+`MAILFLOW_PRICE=…` in `customers/NAME/.env`. It counts the people of today, so run it on the billing
+day, e.g. on the 1st of each month, mailed to you by cron:
+
+```cron
+0 7 1 * * /opt/mailflow/tools/hosting/billing.sh --csv
+```
+
+A customer whose app is not running is left out and named at the end, and the script exits 1: start
+it (`customer.sh NAME up -d`) and run it again. The invoices and payments themselves are up to you.
+
+## 12. Security notes
 
 - Every customer's app is on the shared edge network, so one app could reach another app's
   sign-in page directly, as anyone can over HTTPS; it gains nothing there (that app does not trust

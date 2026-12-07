@@ -1,5 +1,6 @@
 # Every push to main and every pull request: the app's tests (the browser ones in Playwright's
-# Chromium) and a syntax check of the install scripts.
+# Chromium), and the checks: ruff on the app, known vulnerabilities in its locked dependencies, and
+# every shell script (syntax and shellcheck).
 name: CI
 
 on:
@@ -22,5 +23,23 @@ jobs:
       - run: uv sync --group dev
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest tests -q
-      - name: Install scripts parse
-        run: bash -n ../install/install.sh && bash -n ../install/update.sh
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Pinned: a newer ruff brings new rules; app/pyproject.toml lists the exceptions.
+      - name: Ruff
+        working-directory: app
+        run: uvx ruff@0.17.6 check src tests
+      # The exact versions in uv.lock, the app's and the test tools'.
+      - name: Known vulnerabilities (pip-audit)
+        working-directory: app
+        run: |
+          uv export --frozen --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - name: Shell scripts
+        run: |
+          git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+          git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py==0.11.0.1 shellcheck -x

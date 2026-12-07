@@ -14,7 +14,10 @@
 # with n8n's tools (app/README.md, "Backups").
 #
 # Optional: MAILFLOW_DIR (default /opt/mailflow), MAILFLOW_BACKUP_DIR (default /var/backups/mailflow),
-# MAILFLOW_BACKUP_KEEP (default 14).
+# MAILFLOW_BACKUP_KEEP (default 14), and MAILFLOW_BACKUP_COPY: an rsync target off this host (like
+# backup@other-host:mailflow/), on the command line or in the app's .env (so cron needs nothing
+# else). The backup folder is copied there after each backup, over SSH with a key in root's ~/.ssh;
+# that side keeps what it has, so prune it there. A failed copy exits 3 (the backup here is complete).
 set -euo pipefail
 shopt -s nullglob
 
@@ -25,6 +28,9 @@ KEEP=${MAILFLOW_BACKUP_KEEP:-14}
 [ "$(id -u)" = 0 ] || { echo "Run as root (sudo)."; exit 1; }
 [[ $KEEP =~ ^[1-9][0-9]{0,3}$ ]] || { echo "MAILFLOW_BACKUP_KEEP must be a whole number from 1."; exit 1; }
 [ -f "$DIR/app/.env" ] || { echo "No $DIR/app/.env: is MailFlow installed in $DIR?"; exit 1; }
+COPY=${MAILFLOW_BACKUP_COPY:-$(sed -n 's/^MAILFLOW_BACKUP_COPY=//p' "$DIR/app/.env" | tail -n 1)}
+COPY=${COPY%$'\r'}
+case $COPY in \"*\" | \'*\') COPY=${COPY:1:${#COPY}-2} ;; esac
 if [ -L "$DEST" ]; then echo "$DEST is a symlink: refusing to write through it."; exit 1; fi
 cd "$DIR/app"
 
@@ -80,4 +86,10 @@ prune env-
 
 echo "==> Kept in $DEST (newest $KEEP of each)"
 ls -l "$DEST"
-echo "Copy this folder off the host too (it holds the key to the SMTP passwords: keep it as safe as the server)."
+if [ -n "$COPY" ]; then
+  echo "==> Copying $DEST to $COPY"
+  rsync -a "$DEST/" "$COPY" || { echo "The copy to $COPY failed; the backup in $DEST is complete."; exit 3; }
+else
+  echo "Copy this folder off the host too (it holds the key to the SMTP passwords: keep it as safe as the server)."
+  echo "MAILFLOW_BACKUP_COPY in $DIR/app/.env does that after every backup."
+fi

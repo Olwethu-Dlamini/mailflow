@@ -8,14 +8,16 @@
 # Steps of a deploy:
 #   1. pull the new version (nothing running changes yet) and note the version running now
 #   2. back up the app's data with deploy/backup.sh (skipped on a first deploy)
-#   3. deploy with deploy/ai-deploy.sh: build, start, wait for healthy, check the n8n key and the site
+#   3. deploy with deploy/ai-deploy.sh: build (or pull MAILFLOW_IMAGE), start, wait for healthy,
+#      check the n8n key and the site
 #   4. offer the nightly backup (/etc/cron.d/mailflow-backup), if it is not there yet
 #   5. offer to update the proxy host over SSH with deploy/srv1-publish.sh (restarts its tunnel)
 #   6. say how to roll back
 #
 # Settings, on the command line (sudo MAILFLOW_PROXY=srv1 bash deploy-all.sh): those of
 # ai-deploy.sh (MAILFLOW_REPO, MAILFLOW_DIR, MAILFLOW_SITE, MAILFLOW_BIND, MAILFLOW_PORT,
-# AUTOMATION_NETWORK) and backup.sh (MAILFLOW_BACKUP_DIR, MAILFLOW_BACKUP_KEEP), and:
+# AUTOMATION_NETWORK, MAILFLOW_IMAGE) and backup.sh (MAILFLOW_BACKUP_DIR, MAILFLOW_BACKUP_KEEP,
+# MAILFLOW_BACKUP_COPY), and:
 #   MAILFLOW_PROXY       the proxy host's SSH name, as your own account reaches it (default srv1);
 #                        "none" skips the question
 #   MAILFLOW_HOST/_APP   passed to srv1-publish.sh (the public name, the app's address)
@@ -41,6 +43,13 @@ ask() {  # ask "Question" default(y|n): true for yes
   [[ $answer =~ ^[Yy] ]]
 }
 running() { [ "$(docker inspect -f '{{.State.Running}}' mailflow 2>/dev/null)" = true ]; }
+setting() {  # setting NAME: its value in the app's .env, read as text, never run
+  local value
+  value=$(sed -n "s/^$1=//p" "$DIR/app/.env" | tail -n 1)
+  value=${value%$'\r'}
+  case $value in \"*\" | \'*\') value=${value:1:${#value}-2} ;; esac
+  printf '%s\n' "$value"
+}
 healthy() {
   local state
   for _ in $(seq 1 30); do
@@ -53,11 +62,13 @@ healthy() {
 
 rollback() {
   [ -f "$STATE" ] && [ ! -L "$STATE" ] || { echo "No $STATE: nothing recorded to roll back to."; exit 1; }
-  local commit backup
+  local commit backup image
   commit=$(sed -n 's/^COMMIT=//p' "$STATE")
   backup=$(sed -n 's/^BACKUP=//p' "$STATE")
+  image=$(sed -n 's/^IMAGE=//p' "$STATE")
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "$STATE has no usable COMMIT line."; exit 1; }
   [[ $backup =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "$STATE has no usable BACKUP line."; exit 1; }
+  [ -z "$image" ] || [[ $image =~ ^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] || { echo "$STATE has no usable IMAGE line."; exit 1; }
   local db=$DEST/mailflow-$backup.db env=$DEST/env-$backup
   [ -f "$db" ] && [ -f "$env" ] || { echo "The backup $backup is gone from $DEST."; exit 1; }
 
@@ -70,13 +81,22 @@ rollback() {
   cd "$DIR/app"
   say "Data and settings from $backup"
   install -m 600 -o root -g root "$env" .env
+  # The app as it ran then: the released image it ran (by digest), else the one the restored settings
+  # name (MAILFLOW_IMAGE), else built from the old version's code, as before images were used.
+  [ -n "$image" ] || image=$(setting MAILFLOW_IMAGE)
+  if [ -n "$image" ]; then
+    export MAILFLOW_IMAGE=$image
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+  else
+    unset MAILFLOW_IMAGE
+  fi
   docker compose stop mailflow
   # Written by the app's own user; the newer database's -wal and -shm files must not be applied to it.
   docker compose run --rm --no-deps -T mailflow sh -c \
     'cat > /data/mailflow.db.new && rm -f /data/mailflow.db-wal /data/mailflow.db-shm && mv /data/mailflow.db.new /data/mailflow.db' \
     < "$db"
   say "Starting"
-  docker compose up -d --build
+  if [ -n "$image" ]; then docker compose up -d --no-build; else docker compose up -d --build; fi
   healthy || { echo "Not healthy after a minute: docker compose logs mailflow"; exit 1; }
   docker compose ps
   echo
@@ -94,11 +114,18 @@ deploy() {
 
   if [ -n "$before" ] && [ -f "$DIR/app/.env" ] && running; then
     say "Backup of the data now in use"
-    (cd "$DIR/app" && bash deploy/backup.sh)
-    local newest
+    # Exit 3: only the off-host copy failed (MAILFLOW_BACKUP_COPY); the backup here is complete.
+    local backed=0
+    (cd "$DIR/app" && bash deploy/backup.sh) || backed=$?
+    [ "$backed" = 0 ] || [ "$backed" = 3 ] || exit "$backed"
+    local newest image
     newest=$(find "$DEST" -maxdepth 1 -name 'mailflow-*.db' -type f | sort | tail -n 1)
     newest=${newest##*/mailflow-}
-    (umask 077 && printf 'COMMIT=%s\nBACKUP=%s\n' "$before" "${newest%.db}" > "$STATE.new")
+    # A released image (MAILFLOW_IMAGE) is recorded by its digest, for rollback to run exactly it
+    # again; an image built here has no digest, and rollback builds the old version again.
+    image=$(docker image inspect -f '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' \
+      "$(docker inspect -f '{{.Image}}' mailflow)" 2>/dev/null || true)
+    (umask 077 && { printf 'COMMIT=%s\nBACKUP=%s\n' "$before" "${newest%.db}"; [ -z "$image" ] || printf 'IMAGE=%s\n' "$image"; } > "$STATE.new")
     mv -f "$STATE.new" "$STATE"
   else
     echo "(no running MailFlow to back up: a first deploy)"

@@ -1,0 +1,54 @@
+# Every 10 minutes, from outside: tools/uptime/check.sh on each address in the repository variable
+# UPTIME_URLS (Settings > Secrets and variables > Actions > Variables; space-separated, like
+# "https://mail.example.com https://acme.mailflow.example.com"). A problem fails the run, so GitHub
+# emails whoever last changed this schedule; with the secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+# a Telegram message goes out too. Without UPTIME_URLS (a fork) it does nothing and passes.
+# GitHub may start a scheduled run some minutes late, and pauses schedules in a repository with no
+# activity for 60 days (docs/HOSTING.md).
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      UPTIME_URLS: ${{ vars.UPTIME_URLS }}
+    steps:
+      - name: Nothing to check
+        if: env.UPTIME_URLS == ''
+        run: echo "No UPTIME_URLS repository variable; nothing to check."
+      - uses: actions/checkout@v4
+        if: env.UPTIME_URLS != ''
+        with:
+          sparse-checkout: tools/uptime
+      - id: check
+        if: env.UPTIME_URLS != ''
+        shell: bash  # -o pipefail: the check's exit status, not tee's
+        run: |
+          # shellcheck disable=SC2086  # one address per word
+          bash tools/uptime/check.sh $UPTIME_URLS | tee "$RUNNER_TEMP/uptime.txt"
+      - name: Telegram alert
+        if: failure() && steps.check.outcome == 'failure'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "No Telegram secrets: GitHub's email about the failed run is the alert."
+            exit 0
+          fi
+          text=$(printf 'MailFlow uptime check failed:\n%s\n%s' "$(grep '^FAIL' "$RUNNER_TEMP/uptime.txt" || echo 'the check did not run')" "$RUN_URL")
+          curl -fsS -m 15 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${text}"
