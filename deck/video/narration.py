@@ -67,10 +67,15 @@ TOUR = [
     ("back", "Switching back",
      "Every change to the model keeps a copy of the setup before it, so going back to the private model is one "
      "choice and one click."),
+    ("labels", "Labels",
+     "Under Labels, admins decide what the AI may call each email: the topics, who sent it, and when it is High, "
+     "Medium or Low. Start from a ready set, for a support desk, an office or a hackathon, change any rule in plain "
+     "words, and save. New emails are sorted with the new labels."),
     ("alerts", "Alerts",
      "High-priority emails and errors also go to a Telegram chat, so the urgent ones reach a phone straight away."),
     ("team", "Team",
-     "Under Team, admins add people, choose whether they are staff or admin, reset a password, or switch an account off."),
+     "Under Team, admins add people, choose whether they are staff or admin, and choose which mailboxes each one "
+     "sees. They can reset a password or two-step sign-in, switch an account off, or delete it."),
     ("close", "MailFlow",
      "That is MailFlow: one queue for every mailbox, sorted, shared, and set up from one page. It runs on our own "
      "server, is backed up every night, and updates with a single command."),
