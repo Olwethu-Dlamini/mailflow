@@ -81,10 +81,12 @@ def newest_emails(rows: list[dict]) -> dict[str, float]:
     return newest
 
 
-async def publish(n8n: N8nAdmin, store: Store, by: int | None, now: float) -> bool:
+async def publish(n8n: N8nAdmin, store: Store, by: int | None, now: float, workflows: list[dict] | None = None) -> bool:
     """MailFlow · Notify, made or brought up to date to send to the alerts' chat with their bot, and on.
-    False when the alerts are not set up (nothing is made then). IntegrationError when n8n fails."""
-    workflows = await n8n.workflows()
+    False when the alerts are not set up (nothing is made then). IntegrationError when n8n fails.
+    `workflows`: n8n's list when the caller has just read it (the watchdog's round), else read here."""
+    if workflows is None:
+        workflows = await n8n.workflows()
     named = {w.get("name"): w for w in workflows}
     target = ig.alerts_target([w for w in (named.get(ig.PROCESS_NAME), named.get(ig.ERRORS_NAME)) if w])
     if target is None:
@@ -120,6 +122,7 @@ class Notifier:
         self._secret = settings.reply_secret
         self._zone = ZoneInfo(settings.time_zone)
         self._expires = settings.microsoft_client_secret_expires if settings.microsoft_client_id else None
+        self._publish_warned = False  # why MailFlow · Notify could not be set up was logged, until it can again
 
     async def send(self, text: str) -> bool:
         """Post the text to MailFlow · Notify; False (logged) when it was not sent, e.g. no alerts set up."""
@@ -130,16 +133,21 @@ class Notifier:
             return False
         return True
 
-    async def check(self) -> None:
-        """One round: MailFlow · Notify kept up to date, then the notices that are due. Nothing without alerts."""
+    async def check(self, workflows: list[dict]) -> None:
+        """One round, with the round's list of n8n's workflows: MailFlow · Notify kept up to date, then
+        the notices that are due. Nothing without alerts."""
         now = self._clock()
         try:
-            if not await publish(self._n8n, self._store, None, now):
+            if not await publish(self._n8n, self._store, None, now, workflows):
                 return
-            workflows = await self._n8n.workflows()
         except IntegrationError as error:
-            log.warning("%s could not be set up, so no notices are sent this round: %s", NOTIFY_NAME, error)
+            if not self._publish_warned:
+                log.warning("%s could not be set up, so no notices are sent until it can: %s", NOTIFY_NAME, error)
+                self._publish_warned = True
             return
+        if self._publish_warned:
+            log.info("%s is set up again", NOTIFY_NAME)
+            self._publish_warned = False
         await self._quiet_mailboxes(workflows, now)
         await self._secret_notice(now)
 

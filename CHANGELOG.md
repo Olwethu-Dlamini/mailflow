@@ -18,10 +18,13 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
   emails and 20 people, 95% of list loads take under 0.4 s (was 3.4 s). `MAILFLOW_ROW_CAP` (default
   3000) sets how many emails of the last 30 days are listed; the status check says when older ones
   are left out. The app's memory limit is now 256 MB.
-- **Two-step sign-in** with an authenticator app and 10 recovery codes, from the account menu;
-  admins can reset it for someone. `MAILFLOW_REQUIRE_2FA=admins|all` makes it required.
+- **Two-step sign-in** with an authenticator app and 10 recovery codes, from the account menu (it
+  asks for your password first); admins can reset it for someone. `MAILFLOW_REQUIRE_2FA=admins|all`
+  makes it required.
 - **Delete an account** (Settings → Team, typing the name; or `mailflow user delete EMAIL`). Emails
   it held go back to the queue; its past activity shows as "Former team member".
+- Names with tabs, line breaks or other control characters are refused. `mailflow user count
+  --active` gives the number of people who can sign in (billing.sh uses it).
 - **Forgot password?** by email, once an admin picks a sending mailbox in Settings → Team.
 - Each mailbox has "expect an email at least every N hours" (Settings → Mailboxes, default 72). A
   signed-in Gmail or Microsoft 365 mailbox that stays quiet longer says the sign-in may have ended.

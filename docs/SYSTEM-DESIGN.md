@@ -914,7 +914,7 @@ The detail is under [How each thing is handled](#how-each-thing-is-handled); in 
 | Is it working? | **Settings → health line**: one check of n8n, each mailbox, the AI, alerts, cleanup and the secret key. Also the Everything view (newest first) and n8n → Executions (failed runs; successful runs are not stored on this server) |
 | Adding a mailbox | **Settings → Mailboxes → Add mailbox** (about a minute). By hand: duplicate a collector, choose the new credential, change the `mailbox` label, activate |
 | Changing the AI | **Settings → AI model**; switch back the same way |
-| People | **Settings → Team**, or `mailflow user list\|reset\|disable\|enable` on the server |
+| People | **Settings → Team**, or `mailflow user list\|count\|reset\|disable\|enable\|delete` on the server |
 | Backup | App data: `deploy/backup.sh`, nightly. n8n: its database and exports (workflows also in [`n8n/`](../n8n/), without secrets) |
 | Update and rollback | `app/deploy/deploy-all.sh` and `deploy-all.sh rollback`; steps in [DEPLOY-STEPS.md](DEPLOY-STEPS.md) |
 | Priority rename on an older n8n | `tools/migrate_priority.py` (dry run by default; `--apply` backs up and migrates Process email and the rows) |

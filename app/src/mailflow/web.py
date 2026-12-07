@@ -86,6 +86,10 @@ class Login(BaseModel):
     password: str
 
 
+class CurrentPassword(BaseModel):
+    password: str = ""
+
+
 class NewPassword(BaseModel):
     current: str
     new: str
@@ -695,11 +699,15 @@ def create_app(
     # two-step sign-in, from the account menu
 
     @app.post("/api/me/two-step")
-    def two_step_start(user: Annotated[User, Depends(current_user)]):
+    def two_step_start(body: CurrentPassword, request: Request, user: Annotated[User, Depends(current_user)]):
+        """The current password first, so a session left open cannot put someone else's phone on the account.
+        (Where MAILFLOW_REQUIRE_2FA sets it up during sign-in, /api/login/enrol follows the password just typed.)"""
         try:
+            if not user.google_only:  # enrol_begin refuses those: they have no password
+                auth.check_current_password(store, user, body.password, client_ip(request), clock())
             return auth.enrol_begin(store, vault, user, clock())
         except auth.LoginRefused as refused:
-            raise ApiError(400, str(refused)) from None
+            raise ApiError(429 if str(refused) == auth.BUSY else 400, str(refused)) from None
 
     @app.post("/api/me/two-step/confirm")
     def two_step_confirm(body: Code, request: Request, user: Annotated[User, Depends(current_user)]):
@@ -971,7 +979,7 @@ def create_app(
                 pw_hash = NO_PASSWORD
             else:
                 raise ValueError(f"The password needs at least {auth.MIN_PASSWORD} characters.")
-            user_id = store.add_user(body.email, body.name, pw_hash, body.is_admin)
+            user_id = store.add_user(body.email, auth.check_name(body.name), pw_hash, body.is_admin)
         except ValueError as error:
             raise ApiError(400, str(error)) from None
         return _user_json(store.user_by_id(user_id))

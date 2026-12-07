@@ -35,13 +35,13 @@ for name in $(customer_names); do
     failed+=" $name"
     continue
   fi
-  # email<TAB>name<TAB>flags per account, flags like "admin, disabled" (the app's `mailflow user list`).
-  if ! list=$("$(dirname "$0")/customer.sh" "$name" exec -T mailflow mailflow user list 2>/dev/null); then
+  # The app counts its active (not disabled) accounts itself: no names to parse here.
+  if ! people=$("$(dirname "$0")/customer.sh" "$name" exec -T mailflow mailflow user count --active 2>/dev/null) \
+    || [[ ! $people =~ ^[0-9]+$ ]]; then
     echo "$SCRIPT: $name: could not count its people (is its app running? customer.sh $name ps)" >&2
     failed+=" $name"
     continue
   fi
-  people=$(awk -F'\t' 'NF >= 2 && $3 !~ /(^|, )disabled(,|$)/ {n++} END {print n + 0}' <<< "$list")
   rows+=("$name $people ${own:-$price}")
 done
 

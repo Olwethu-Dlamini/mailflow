@@ -282,7 +282,7 @@ tools/hosting/billing.sh               # at MAILFLOW_PRICE from hosting.env
 ```
 
 For each customer: the people who can sign in now (their accounts that are not disabled, read with
-`customer.sh NAME exec -T mailflow mailflow user list`; deleted accounts are gone), the price per
+`customer.sh NAME exec -T mailflow mailflow user count --active`; deleted accounts are gone), the price per
 person and the month's amount, then the totals. A customer with a price of their own gets
 `MAILFLOW_PRICE=…` in `customers/NAME/.env`. It counts the people of today, so run it on the billing
 day, e.g. on the 1st of each month, mailed to you by cron:

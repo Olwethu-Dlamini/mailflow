@@ -261,6 +261,27 @@ def test_cli_delete_asks_for_the_address_first(store, monkeypatch, tmp_path, cap
     assert "last active admin" in capsys.readouterr().err
 
 
+def test_cli_count_active_leaves_out_disabled_accounts(monkeypatch, tmp_path, capsys):
+    db = str(tmp_path / "mailflow.db")
+    on_disk = Store(db)
+    on_disk.add_user("boss@example.com", "Boss", auth.hash_password(PASSWORD), is_admin=True)
+    gone = on_disk.add_user("staff@example.com", "Staff", auth.hash_password(PASSWORD), is_admin=False)
+    on_disk.set_active(gone, False)
+    monkeypatch.setenv("DB_PATH", db)
+    assert cli.main(["user", "count", "--active"]) == 0
+    assert capsys.readouterr().out == "1\n"
+    assert cli.main(["user", "count"]) == 0
+    assert capsys.readouterr().out == "2\n"
+
+
+def test_cli_add_refuses_a_name_with_a_tab(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "mailflow.db"))
+    monkeypatch.setattr("getpass.getpass", lambda prompt: PASSWORD)
+    assert cli.main(["user", "add", "--email", "new@example.com", "--name", "New\tdisabled"]) == 1
+    assert "control characters" in capsys.readouterr().err
+    assert Store(str(tmp_path / "mailflow.db")).user_by_email("new@example.com") is None
+
+
 # --- password reset links -------------------------------------------------------------------------
 
 
@@ -345,11 +366,42 @@ def sign_in(client, email="staff@example.com", password=PASSWORD):
     return response.json()
 
 
+def test_api_refuses_a_name_with_a_tab_or_line_break(world):
+    app, store, _ = world
+    client = app()
+    sign_in(client, "boss@example.com")
+    for name in ("New\tdisabled", "New\nperson"):
+        refused = client.post("/api/users", json={"email": "new@example.com", "name": name, "password": PASSWORD}, headers=H)
+        assert refused.status_code == 400 and "control characters" in refused.text
+    assert store.user_by_email("new@example.com") is None
+
+
+def test_api_two_step_set_up_asks_for_the_current_password(world):
+    app, store, _ = world
+    client = app()
+    sign_in(client)
+    for wrong in ({}, {"password": "not the password at all"}):
+        refused = client.post("/api/me/two-step", json=wrong, headers=H)
+        assert refused.status_code == 400 and "password is wrong" in refused.text
+    assert store.totp(user(store).id) is None
+    assert "secret" in client.post("/api/me/two-step", json={"password": PASSWORD}, headers=H).json()
+
+
+def test_recovery_codes_carry_80_random_bits_and_turn_two_step_off(store):
+    vault = Vault("")
+    _, codes = enrol(store, vault)
+    assert len(set(codes)) == auth.RECOVERY_CODES
+    for code in codes:
+        assert re.fullmatch(r"[0-9a-f]{5}(-[0-9a-f]{5}){3}", code)  # 20 hex digits: 80 bits
+    auth.turn_off(store, vault, user(store), codes[0].upper(), ip(), NOW)
+    assert not user(store).two_step
+
+
 def test_api_two_step_from_the_account_menu_to_the_next_sign_in(world):
     app, store, clock = world
     client = app()
     sign_in(client)
-    setup = client.post("/api/me/two-step", json={}, headers=H).json()
+    setup = client.post("/api/me/two-step", json={"password": PASSWORD}, headers=H).json()
     assert setup["qr"].startswith("data:image/svg+xml") and "<script" not in setup["qr"]
     bad = client.post("/api/me/two-step/confirm", json={"code": "000000"}, headers=H)
     assert bad.status_code == 400

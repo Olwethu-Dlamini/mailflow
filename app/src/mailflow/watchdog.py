@@ -145,8 +145,7 @@ class Watchdog:
                 log.warning("watchdog: %s could not be set to keep its runs: %s", ig.ERRORS_NAME, error)
         if not self._attachments_kept:
             try:
-                await self._keep_attachments(workflows)
-                self._attachments_kept = True
+                self._attachments_kept = await self._keep_attachments(workflows)
             except IntegrationError as error:  # nothing was changed in Process email; the next round tries again
                 if not self._attachments_warned:
                     log.warning("watchdog: attachment names cannot be kept yet (%s). %s.", error, COLUMN_SCOPES)
@@ -158,7 +157,7 @@ class Watchdog:
             label = (process and ig.collector_label(workflow, process["id"])) or made.get(workflow["id"])
             await self._look_after(workflow, label, failures.get(workflow["id"]), newest.get(label) if label else None)
         if self._notifier:
-            await self._notifier.check()
+            await self._notifier.check(workflows)
 
     async def _look_after(self, workflow: dict, label: str | None, failure: Failure | None, emailed: float | None) -> None:
         workflow_id, now = workflow["id"], self._clock()
@@ -248,18 +247,21 @@ class Watchdog:
             await self._n8n.set_active(listed["id"], True)
             log.info("watchdog: %s published: n8n runs no error workflow that is not", ig.ERRORS_NAME)
 
-    async def _keep_attachments(self, workflows: list[dict]) -> None:
+    async def _keep_attachments(self, workflows: list[dict]) -> bool:
         """An install made before attachment names were kept: the emails table gets the column, then
         Process email passes the names on (saved first). In that order, as n8n refuses to save a row
-        with a column its table does not have. Run again, it changes nothing."""
+        with a column its table does not have. Run again, it changes nothing. True once both are in
+        place; False when there is no Process email it knows (yet), so a later round looks again."""
         listed = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
-        if listed is None:
-            return
+        if listed is None:  # not imported yet, or renamed for now
+            return False
         process = await self._n8n.workflow(listed["id"])
         table = ig.emails_table(process)
         if not TABLE_ID.fullmatch(table):  # not the Process email MailFlow knows: left as it is
-            log.warning("watchdog: %s saves into no data table the app recognises; attachment names are not kept", ig.PROCESS_NAME)
-            return
+            if not self._attachments_warned:
+                log.warning("watchdog: %s saves into no data table the app recognises; attachment names are not kept", ig.PROCESS_NAME)
+                self._attachments_warned = True
+            return False
         if ig.ATTACHMENTS not in await self._n8n.table_columns(table):
             await self._n8n.add_table_column(table, ig.ATTACHMENTS)
             log.info("watchdog: the emails table has a column for attachment names now")
@@ -268,3 +270,4 @@ class Watchdog:
             self._store.backup_workflow(process["id"], json.dumps(process), None, self._clock())
             await self._n8n.update_workflow(changed)
             log.info("watchdog: %s now saves the names of an email's attachments", ig.PROCESS_NAME)
+        return True

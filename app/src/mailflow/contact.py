@@ -3,11 +3,13 @@ Settings → Requests, where admins read what came in and mark it handled.
 
 POST /api/contact is public. Like every change it needs the page's X-MailFlow header from the site's
 own origin (web.py's guard), so another site cannot post it from a visitor's browser. A hidden field
-people leave empty catches simple bots; each address may send REQUESTS_PER_IP an hour, everyone
-together ALL_PER_HOUR. Requests are kept CONTACT_SECONDS (store.py) and deleted with the other old rows.
+people leave empty catches simple bots (before any counting, so they use up nobody's allowance); each
+address may send REQUESTS_PER_IP an hour. Past ALL_PER_HOUR from everyone together, requests are still
+kept but the Telegram alerts' chat hears of no more of them, so a flood cannot flood the chat too. Requests are kept CONTACT_SECONDS (store.py) and deleted with the other old rows.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Annotated
 
@@ -27,7 +29,7 @@ MAX_NAME = 100
 MAX_EMAIL = 254
 MAX_MESSAGE = 4000
 REQUESTS_PER_IP = 3  # an hour
-ALL_PER_HOUR = 30  # from everyone together: a flood from many addresses cannot fill the disk
+ALL_PER_HOUR = 30  # notices an hour, from everyone together: a flood from many addresses stays out of the chat
 HOUR = 3600
 SHOWN = 500  # Settings → Requests lists at most this many
 
@@ -42,6 +44,11 @@ class ContactRequest(BaseModel):
 
 def _refused(status: int, text: str) -> JSONResponse:
     return JSONResponse({"error": text}, status)
+
+
+def _one_line(text: str) -> str:
+    """Line breaks, tabs and other control characters as one space: a name cannot add lines to a notice."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", text).strip()
 
 
 def _problem(body: ContactRequest) -> str | None:
@@ -71,16 +78,16 @@ def add_routes(
         problem = _problem(body)
         if problem:
             return _refused(400, problem)
-        now = clock()
-        limits = [(f"contact-{auth._ip_key(client_ip(request))}", REQUESTS_PER_IP), ("contact-all", ALL_PER_HOUR)]  # auth's one IP rule
-        if store.try_attempt(limits, now - HOUR, now) is None:
-            return _refused(429, "Too many requests from here just now. Try again in an hour, or write to us by email.")
-        if body.website:  # a bot: it hears what a person hears, and nothing is kept
+        if body.website:  # a bot: it hears what a person hears, nothing is kept, and nothing counted
             return {"ok": True}
+        now = clock()
+        if store.try_attempt([(f"contact-{auth._ip_key(client_ip(request))}", REQUESTS_PER_IP)], now - HOUR, now) is None:  # auth's one IP rule
+            return _refused(429, "Too many requests from here just now. Try again in an hour, or write to us by email.")
+        flood = store.try_attempt([("contact-all", ALL_PER_HOUR)], now - HOUR, now) is None
         store.add_contact_request(body.name.strip(), body.email.strip(), body.team_size, body.message.strip(), now)
-        log.info("a contact request came in (%s people)", body.team_size)
-        if notifier:  # after the answer: the visitor does not wait for n8n and Telegram
-            background.add_task(notifier.send, f"MailFlow: a new request from {body.name.strip()} <{body.email.strip()}>, "
+        log.info("a contact request came in (%s people)%s", body.team_size, "; too many this hour to tell the chat" if flood else "")
+        if notifier and not flood:  # after the answer: the visitor does not wait for n8n and Telegram
+            background.add_task(notifier.send, f"MailFlow: a new request from {_one_line(body.name)} <{_one_line(body.email)}>, "
                                 f"{body.team_size} people. Read it in Settings → Requests.")
         return {"ok": True}
 

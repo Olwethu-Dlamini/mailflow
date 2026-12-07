@@ -22,6 +22,7 @@ def test_two_step_sign_in_set_up_from_the_menu_then_asked_at_the_next_sign_in(pa
     sign_in(page)
     open_menu_item(page, "#open-two-step")
     dialog = page.locator("#two-step-dialog")
+    dialog.locator("input[name=password]").fill(PASSWORD)
     dialog.get_by_role("button", name="Set it up").click()
     qr = dialog.locator("img.qr")
     qr.wait_for()
