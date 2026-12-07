@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-07
+
 - **Attachment names**: an opened email lists the names of its attachments (names only: no file is
   fetched or kept). Mailboxes the app connects send them; hand-made collectors send none. Existing
   installs get the emails table's `attachments` column and the Process email change by themselves

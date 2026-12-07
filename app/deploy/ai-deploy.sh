@@ -9,7 +9,7 @@
 #   MAILFLOW_DIR   where it is cloned (default /opt/mailflow)
 #   MAILFLOW_SITE  the public address checked at the end (default: SITE_ORIGIN in the settings)
 #   MAILFLOW_IMAGE a released image to run instead of building one here, like
-#                  ghcr.io/olwethu-dlamini/mailflow:1.2.1 (default: the settings' MAILFLOW_IMAGE, else build)
+#                  ghcr.io/olwethu-dlamini/mailflow:1.3.0 (default: the settings' MAILFLOW_IMAGE, else build)
 # MAILFLOW_BIND, MAILFLOW_PORT and AUTOMATION_NETWORK are read like docker compose reads them: from
 # the command line, else from the settings, else 10.0.0.31, 3100 and automation_default.
 set -euo pipefail

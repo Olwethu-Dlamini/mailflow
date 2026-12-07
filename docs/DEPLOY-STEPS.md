@@ -150,7 +150,7 @@ image the release workflow published instead (built on GitHub, the one self-host
 next release on also scanned by Trivy, with an SBOM), add to `/opt/mailflow/app/.env`:
 
 ```bash
-MAILFLOW_IMAGE=ghcr.io/olwethu-dlamini/mailflow:1.2.1
+MAILFLOW_IMAGE=ghcr.io/olwethu-dlamini/mailflow:1.3.0
 ```
 
 Then step 3 as usual: `ai-deploy.sh` prints `==> Pulling the released image …`, pulls it and starts
