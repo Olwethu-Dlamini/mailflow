@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.3.1 - 2026-12-07
+
 - **No more emails saved twice**: n8n can hand one email over twice while the first run still waits
   for the AI, and both runs then saved it (and alerted twice for a High one). Process email now
   checks once more right before saving (`Still new?`), so the later run stops. Existing installs get
