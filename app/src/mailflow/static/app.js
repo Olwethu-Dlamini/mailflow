@@ -87,6 +87,7 @@ const ICONS = {
   plus: ["M12 5v14", "M5 12h14"],
   tag: ["M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z", "M7.5 7.5h.01"],
   externalLink: ["M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"],
+  paperclip: ["m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"],
 };
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -867,6 +868,7 @@ function emailView(email, { loading = false, draft = "", enter = false } = {}) {
     detailBar(email),
     el("article", { class: enter ? "detail-body enter" : "detail-body" },
       el("h1", { class: "detail-subject", text: email.subject || "(no subject)" }),
+      attachmentList(email),
       el("div", { class: "chips detail-tags" },
         loading ? [
           email.priority ? el("span", { class: `prio ${email.priority}`, text: email.priority }) : null,
@@ -892,6 +894,15 @@ function emailView(email, { loading = false, draft = "", enter = false } = {}) {
       loading ? null : replyBox(email, draft),
       activityView(String(email.id))),
   ];
+}
+
+// The names of the email's attachments, under the subject: names only, as text (MailFlow keeps no
+// file). Nothing while the email is still opening, or when it has none.
+function attachmentList(email) {
+  const names = (email.attachments || "").split("\n").filter((name) => name.trim());
+  if (!names.length) return null;
+  return el("ul", { class: "attachments", "aria-label": names.length === 1 ? "1 attachment" : `${names.length} attachments` },
+    names.map((name) => el("li", { title: name }, icon("paperclip"), el("span", { text: name }))));
 }
 
 function replyBox(email, draft) {

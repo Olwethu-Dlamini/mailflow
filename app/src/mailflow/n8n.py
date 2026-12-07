@@ -9,8 +9,8 @@ when there is none, the request waits for n8n. Only one read runs at a time, and
 once when the app starts. Emails do not change once sorted, only their status, which the app
 itself sets (or n8n's Reply workflow, which the app calls).
 
-The list in memory holds no email text (the body is most of a row): opening an email reads its
-text from n8n once (get_row), and the last BODIES_KEPT opened stay in memory.
+The list in memory holds no email text (the body is most of a row), nor its attachments' names:
+opening an email reads both from n8n once (get_row), and the last BODIES_KEPT opened stay in memory.
 """
 
 import asyncio
@@ -30,11 +30,13 @@ log = logging.getLogger(__name__)
 
 PAGE = 250  # the n8n API's maximum page size
 DAYS = 30  # the queue shows the last 30 days, like the n8n Inbox page did
-BODIES_KEPT = 200  # the text of the emails opened last: going back to one asks n8n nothing (≤ 4 MB)
+BODIES_KEPT = 200  # the text of the emails opened last: going back to one asks n8n nothing (≤ 5 MB)
+OPENED = ("body", "attachments")  # what only an opened email shows: read with get_row, never kept in the list
 FUTURE_SKEW = timedelta(days=1)  # a Date header up to a day ahead is a wrong clock; beyond that it is not listed
 # The longest text kept per field from n8n. Senders choose these headers, and only the body is cut by
 # the collectors, so the list (and the row cap, Settings.row_cap) stays bounded in memory whatever arrives.
-FIELD_LIMITS = {"subject": 500, "from_name": 200, "from_address": 320, "summary": 1000, "next_step": 500, "message_id": 998, "body": 20_000}
+FIELD_LIMITS = {"subject": 500, "from_name": 200, "from_address": 320, "summary": 1000, "next_step": 500, "message_id": 998, "body": 20_000,
+                "attachments": 2000}
 CACHE_SECONDS = 15
 STALE_SECONDS = 6 * 3600
 STATUSES = ("open", "waiting", "done")
@@ -77,7 +79,7 @@ class Engine:
         self._cache: tuple[float, list[dict]] | None = None
         self._by_id: dict[int, dict] = {}  # the same rows, by id
         self._version = 0
-        self._bodies: OrderedDict[int, str] = OrderedDict()  # email text by id, oldest opened first
+        self._bodies: OrderedDict[int, dict] = OrderedDict()  # OPENED fields by id, oldest opened first
         self._reading: asyncio.Task | None = None
         # Fields changed by the app (status, corrected labels), for a read that began before them.
         self._edits: dict[int, tuple[dict, float]] = {}
@@ -156,7 +158,8 @@ class Engine:
             params["limit"] = str(min(PAGE, cap + 1 - len(rows)))
             body = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json()
             for row in body.get("data", []):
-                row.pop("body", None)  # the list never shows it: get_row reads it when the email opens
+                for field in OPENED:  # the list never shows them: get_row reads them when the email opens
+                    row.pop(field, None)
                 rows.append(_incoming(row))
             cursor = body.get("nextCursor")
             if not cursor or len(rows) > cap:
@@ -181,17 +184,17 @@ class Engine:
 
     def cached_row(self, row_id: int, body: bool = False) -> dict | None:
         """The row from the list in memory, if there is a usable list and the row is in it; with
-        `body`, only when its text is in memory too (then a copy that carries it)."""
+        `body`, only when its text is in memory too (then a copy that carries it and the attachments' names)."""
         if not self.ready:
             return None
         row = self._by_id.get(row_id)
         if row is None or not body:
             return row
-        text = self._bodies.get(row_id)
-        if text is None:
+        opened = self._bodies.get(row_id)
+        if opened is None:
             return None
         self._bodies.move_to_end(row_id)
-        return {**row, "body": text}
+        return {**row, **opened}
 
     def _changed(self, row_id: int, data: dict) -> None:
         # The change is already in n8n; the row in memory follows, so the list need not be read
@@ -205,7 +208,8 @@ class Engine:
 
     async def get_row(self, row_id: int, body: bool = False) -> dict | None:
         """One row: from the list in memory when it is there, else from n8n. With `body`, also its
-        text, which the list does not hold: read from n8n the first time, then kept (BODIES_KEPT)."""
+        text and its attachments' names, which the list does not hold: read from n8n the first time,
+        then kept (BODIES_KEPT)."""
         cached = self.cached_row(row_id, body)
         if cached is not None:
             return cached
@@ -214,8 +218,7 @@ class Engine:
         if not data:
             return None
         row = _incoming(data[0])
-        text = row.get("body")
-        self._bodies[row_id] = text if isinstance(text, str) else ""
+        self._bodies[row_id] = {field: row[field] if isinstance(row.get(field), str) else "" for field in OPENED}
         self._bodies.move_to_end(row_id)
         if len(self._bodies) > BODIES_KEPT:
             self._bodies.popitem(last=False)

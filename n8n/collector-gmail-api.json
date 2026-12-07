@@ -40,7 +40,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        240,
+        480,
         0
       ],
       "parameters": {
@@ -49,7 +49,7 @@
             {
               "id": "4ce99655-4c10-5a5f-b846-3077a3ef842d",
               "name": "message_id",
-              "value": "={{ String($json.messageId || ('<' + $json.date + '|' + $json.subject + '>')).slice(0, 998) }}",
+              "value": "={{ String($('New support@ email').item.json.messageId || ('<' + $('New support@ email').item.json.date + '|' + $('New support@ email').item.json.subject + '>')).slice(0, 998) }}",
               "type": "string"
             },
             {
@@ -67,31 +67,37 @@
             {
               "id": "a2e8d9f0-ac53-531b-a1f9-2cbc4f987d1a",
               "name": "from_name",
-              "value": "={{ String(($json.from && $json.from.value && $json.from.value[0] && $json.from.value[0].name) || '').slice(0, 200) }}",
+              "value": "={{ String(($('New support@ email').item.json.from && $('New support@ email').item.json.from.value && $('New support@ email').item.json.from.value[0] && $('New support@ email').item.json.from.value[0].name) || '').slice(0, 200) }}",
               "type": "string"
             },
             {
               "id": "23038603-57a6-5089-8831-51ec1502704f",
               "name": "from_address",
-              "value": "={{ String(($json.from && $json.from.value && $json.from.value[0] && $json.from.value[0].address) || '').slice(0, 320) }}",
+              "value": "={{ String(($('New support@ email').item.json.from && $('New support@ email').item.json.from.value && $('New support@ email').item.json.from.value[0] && $('New support@ email').item.json.from.value[0].address) || '').slice(0, 320) }}",
               "type": "string"
             },
             {
               "id": "b5194e52-7990-579f-b0be-0177cce283b5",
               "name": "subject",
-              "value": "={{ String($json.subject || '(no subject)').slice(0, 500) }}",
+              "value": "={{ String($('New support@ email').item.json.subject || '(no subject)').slice(0, 500) }}",
               "type": "string"
             },
             {
               "id": "cd0cee94-ff1b-5ae3-95fa-296a2d53925d",
               "name": "received_at",
-              "value": "={{ $json.date && new Date($json.date) <= new Date() ? new Date($json.date).toISOString() : $now.toISO() }}",
+              "value": "={{ $('New support@ email').item.json.date && new Date($('New support@ email').item.json.date) <= new Date() ? new Date($('New support@ email').item.json.date).toISOString() : $now.toISO() }}",
               "type": "string"
             },
             {
               "id": "17e309c9-9940-59d9-81c1-ac387074184d",
               "name": "body",
-              "value": "={{ ($json.text || String($json.html || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ') || '').slice(0, 4000) }}",
+              "value": "={{ ($('New support@ email').item.json.text || String($('New support@ email').item.json.html || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ') || '').slice(0, 4000) }}",
+              "type": "string"
+            },
+            {
+              "id": "67a23b77-1948-5698-afc2-6848351801ef",
+              "name": "attachments",
+              "value": "={{ ([$json.payload || {}].flatMap(a => [a, ...(a.parts || []).flatMap(b => [b, ...(b.parts || []).flatMap(c => [c, ...(c.parts || [])])])]).map(p => p.filename)).map(n => String(n || '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim().slice(0, 200)).filter(n => n).slice(0, 20).join('\\n').slice(0, 2000) }}",
               "type": "string"
             }
           ]
@@ -105,7 +111,7 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1,
       "position": [
-        480,
+        720,
         0
       ],
       "parameters": {
@@ -113,10 +119,46 @@
         "workflowId": "PROCESS_EMAIL_WORKFLOW_ID",
         "options": {}
       }
+    },
+    {
+      "id": "5a652ac5-e364-5a0c-9812-783791381cc8",
+      "name": "Attachment names",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent($json.id) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "format",
+              "value": "full"
+            },
+            {
+              "name": "fields",
+              "value": "payload(filename,parts(filename,parts(filename,parts(filename))))"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "MailFlow · support@ (Google)"
+        }
+      }
     }
   ],
   "connections": {
-    "New support@ email": {
+    "Attachment names": {
       "main": [
         [
           {
@@ -132,6 +174,17 @@
         [
           {
             "node": "Process email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New support@ email": {
+      "main": [
+        [
+          {
+            "node": "Attachment names",
             "type": "main",
             "index": 0
           }

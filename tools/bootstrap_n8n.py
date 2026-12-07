@@ -12,7 +12,8 @@ prints the app's settings (N8N_API_KEY, MAILFLOW_TABLE_ID, N8N_REPLY_SECRET) as 
 Steps, checked against n8n 2.47.7:
 1. Sign in as the owner (POST /rest/login; the owner comes from N8N_INSTANCE_OWNER_* settings).
 2. Create an API key labelled "MailFlow app" (POST /rest/api-keys, workflow, credential, data
-   table and execution scopes). An older key with that label is deleted first: n8n shows a key once.
+   table (with its rows and columns) and execution scopes). An older key with that label is deleted
+   first: n8n shows a key once.
 3. Through the public API (/api/v1) with that key: the "MailFlow emails" data table, the "MailFlow
    app secret" credential (Header Auth X-MailFlow-Secret, a new random value each run, kept in the
    same credential) and, with
@@ -48,7 +49,8 @@ TABLE_NAME = "MailFlow emails"
 KEY_LABEL = "MailFlow app"
 SECRET_NAME = "MailFlow app secret"
 OLLAMA_NAME = "Ollama (local)"
-SCOPE_PREFIXES = ("workflow:", "credential:", "dataTable:", "dataTableRow:", "execution:")
+# dataTableColumn: the app adds a column itself when a newer version keeps more (the watchdog's round).
+SCOPE_PREFIXES = ("workflow:", "credential:", "dataTable:", "dataTableRow:", "dataTableColumn:", "execution:")
 WORKFLOW_FIELDS = ("name", "nodes", "connections", "settings")
 
 

@@ -158,10 +158,11 @@ def test_correcting_the_priority_reorders_the_list_and_reaches_n8n(page):
 
 @pytest.fixture
 def html_email(monkeypatch):
-    """Email 3 with markup in its subject and text, in place before the app starts."""
+    """Email 3 with markup in its subject, text and attachment names, in place before the app starts."""
     row = next(r for r in conftest.ORIGINAL_ROWS if r["id"] == 3)
     monkeypatch.setitem(row, "body", '<img src=x onerror="window.pwned=1"><b>bold?</b><script>window.pwned=2</script>')
     monkeypatch.setitem(row, "subject", "<i>tags in the subject</i>")
+    monkeypatch.setitem(row, "attachments", '<img src=x onerror="window.pwned=3">.pdf\n<b>plan</b>.docx')
     return row
 
 
@@ -174,7 +175,23 @@ def test_email_text_with_html_is_shown_as_text(html_email, page):
     body = page.locator(".message .body")
     assert body.text_content() == html_email["body"]
     assert body.locator("img, b, script").count() == 0
+    names = page.locator(".detail-body .attachments li")
+    assert names.all_text_contents() == ['<img src=x onerror="window.pwned=3">.pdf', "<b>plan</b>.docx"]
+    assert names.locator("img, b").count() == 0
     assert page.evaluate("() => window.pwned") is None
+
+
+def test_an_open_email_lists_its_attachments_names_under_the_subject_and_one_without_lists_none(page):
+    sign_in(page)
+    page.locator("#list .item", has_text="Visa invitation letter").click()
+    page.wait_for_selector(".message .body:not(.loading)")
+    names = page.locator(".detail-subject + .attachments li")
+    assert names.all_text_contents() == ["passport-ahmed-hassan.pdf", "flight-booking-HD2026.pdf"]
+    assert names.locator("svg.icon").count() == 2  # a paperclip each
+    page.locator("#list .item", has_text="Looking for a team").click()
+    wait_for_subject(page, "Looking for a team")
+    page.wait_for_selector(".message .body:not(.loading)")
+    assert page.locator(".detail-body .attachments").count() == 0
 
 
 @pytest.fixture

@@ -57,7 +57,8 @@ class FreshN8n:
 
     def _keys(self, method, rest, body):
         if method == "GET" and rest == "/scopes":
-            return httpx.Response(200, json={"data": ["workflow:read", "workflow:create", "credential:create", "dataTable:create", "dataTableRow:read", "user:list"]})
+            return httpx.Response(200, json={"data": ["workflow:read", "workflow:create", "credential:create", "dataTable:create", "dataTableRow:read",
+                                                      "dataTableColumn:read", "dataTableColumn:create", "user:list"]})
         if method == "GET":
             return httpx.Response(200, json={"data": {"items": [{"id": k, "label": v["label"]} for k, v in self.keys.items()]}})
         if method == "DELETE":
@@ -80,10 +81,13 @@ def test_a_fresh_n8n_gets_the_table_workflows_secret_and_a_key():
     values = run(n8n, labels="office")
     assert set(values) == {"N8N_API_KEY", "MAILFLOW_TABLE_ID", "N8N_REPLY_SECRET"}
     assert values["N8N_API_KEY"] in {k["raw"] for k in n8n.keys.values()}
-    assert n8n.keys[next(iter(n8n.keys))]["scopes"] == ["workflow:read", "workflow:create", "credential:create", "dataTable:create", "dataTableRow:read"]
+    # dataTableColumn: the app adds the columns of a newer version itself (watchdog.py)
+    assert n8n.keys[next(iter(n8n.keys))]["scopes"] == ["workflow:read", "workflow:create", "credential:create", "dataTable:create", "dataTableRow:read",
+                                                        "dataTableColumn:read", "dataTableColumn:create"]
     (table,) = n8n.tables.values()
     assert table["name"] == "MailFlow emails" and values["MAILFLOW_TABLE_ID"] == table["id"]
     assert [c["name"] for c in table["columns"]][:2] == ["message_id", "mailbox"]
+    assert {"name": "attachments", "type": "string"} in table["columns"]  # the names of an email's attachments
     (secret,) = n8n.credentials.values()
     assert secret["type"] == "httpHeaderAuth" and secret["data"] == {"name": "X-MailFlow-Secret", "value": values["N8N_REPLY_SECRET"]}
 

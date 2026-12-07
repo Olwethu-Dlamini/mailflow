@@ -35,6 +35,9 @@ CALLBACK_PATH = "/auth/mailbox/callback"
 GMAIL_SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send")
 # Least privilege: read to collect and to find the email answered, send to answer it (no Mail.ReadWrite).
 OUTLOOK_SCOPES = ("Mail.Read", "Mail.Send")
+# A Microsoft 365 shared mailbox (no sign-in of its own), reached as a member with Full Access and Send
+# As or Send on Behalf: the delegated .Shared permissions, which an Entra admin grants to the app.
+SHARED_SCOPES = ("Mail.Read.Shared", "Mail.Send.Shared")
 KINDS = {"google": "gmail", "microsoft": "outlook"}  # provider → the mailbox kind it connects
 
 
@@ -121,14 +124,24 @@ class MailboxSignIn:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    def start(self, key: str) -> Start:
+    def _wanted(self, p: Provider, shared: bool) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(the scopes asked for, those that must be granted). A Microsoft 365 shared mailbox is reached
+        as one of its members, with the .Shared permissions (SHARED_SCOPES) instead of Mail.Read/Send."""
+        if not shared:
+            return p.scopes, p.required
+        if p.key != "microsoft":
+            raise ValueError("only a Microsoft 365 mailbox can be shared")
+        return ("openid", "email", "offline_access", *SHARED_SCOPES), SHARED_SCOPES
+
+    def start(self, key: str, shared: bool = False) -> Start:
         p = self.providers[key]
+        scopes, _ = self._wanted(p, shared)
         state, verifier, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(48), secrets.token_urlsafe(24)
         query = urlencode({
             "client_id": p.client_id,
             "redirect_uri": self.redirect_uri,
             "response_type": "code",
-            "scope": " ".join(p.scopes),
+            "scope": " ".join(scopes),
             "state": state,
             "nonce": nonce,
             "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()),
@@ -137,8 +150,9 @@ class MailboxSignIn:
         })
         return Start(f"{p.auth_url}?{query}", state, verifier, nonce)
 
-    async def finish(self, key: str, code: str, verifier: str, nonce: str, now: float) -> Connected:
+    async def finish(self, key: str, code: str, verifier: str, nonce: str, now: float, shared: bool = False) -> Connected:
         p = self.providers[key]
+        _, required = self._wanted(p, shared)
         try:
             response = await self._http.post(p.token_url, data={
                 "code": code,
@@ -179,8 +193,10 @@ class MailboxSignIn:
         if failed:
             raise MailboxRefused(f"{p.name}'s answer was not for this MailFlow (ID token: {', '.join(failed)}).")
         granted = {s.lower() for s in str(token.get("scope") or "").split()}
-        if "scope" in token and not all(_granted(s, granted) for s in p.required):
+        if "scope" in token and not all(_granted(s, granted) for s in required):
             raise MailboxRefused(
+                "Not connected: permission to read and send the shared mailbox's mail (Mail.Read.Shared, Mail.Send.Shared) was not given. "
+                "An admin of the organisation may need to grant it to MailFlow first (docs/MAILBOX-SIGN-IN.md)." if shared else
                 f"Not connected: permission to read and send this mailbox's mail was not given. Connect again and allow everything {p.name} asks for."
             )
         if not token.get("access_token") or not token.get("refresh_token"):
@@ -192,24 +208,32 @@ class MailboxSignIn:
         kept = {k: token[k] for k in ("access_token", "refresh_token", "token_type", "expires_in", "scope") if k in token}
         return Connected(account, kept)
 
-    def client_data(self, key: str) -> dict:
-        """The credential's own settings: the client, the scopes n8n refreshes with, Microsoft's tenant."""
+    def client_data(self, key: str, shared: str = "") -> dict:
+        """The credential's own settings: the client, the scopes n8n refreshes with, Microsoft's tenant;
+        for a shared mailbox (`shared`, its address) also n8n's own setting that makes the Outlook
+        Trigger read it (/users/{address}) rather than the signed-in member's mailbox."""
         p = self.providers[key]
         data = {"clientId": p.client_id, "clientSecret": p.client_secret, "customScopes": True}
         if p.key == "google":
-            data["enabledScopes"] = " ".join(GMAIL_SCOPES)
+            data |= {
+                "enabledScopes": " ".join(GMAIL_SCOPES),
+                # The collector asks Gmail for the attachments' names through an HTTP Request node with this credential: there only.
+                "allowedHttpRequestDomains": "domains", "allowedDomains": "www.googleapis.com",
+            }
         else:
             data |= {
-                "enabledScopes": " ".join(("openid", "offline_access", *OUTLOOK_SCOPES)),
+                "enabledScopes": " ".join(("openid", "offline_access", *(SHARED_SCOPES if shared else OUTLOOK_SCOPES))),
                 "authUrl": p.auth_url, "accessTokenUrl": p.token_url,
                 # The reply workflow calls Graph through an HTTP Request node with this credential: there only.
                 "allowedHttpRequestDomains": "domains", "allowedDomains": "graph.microsoft.com",
             }
+            if shared:
+                data |= {"useShared": True, "userPrincipalName": shared}
         return data
 
-    def credential_data(self, key: str, connected: Connected, now: float) -> dict:
+    def credential_data(self, key: str, connected: Connected, now: float, shared: str = "") -> dict:
         """What the n8n credential gets: the client settings and the tokens (oauthTokenData)."""
         token = dict(connected.token)
         if isinstance(token.get("expires_in"), int | float):
             token["n8n_expires_at"] = str(int(now * 1000 + token["expires_in"] * 1000))
-        return {**self.client_data(key), "oauthTokenData": token}
+        return {**self.client_data(key, shared), "oauthTokenData": token}

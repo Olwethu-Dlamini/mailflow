@@ -22,6 +22,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -47,11 +48,17 @@ IF = "n8n-nodes-base.if"
 GMAIL = "n8n-nodes-base.gmail"
 HTTP_REQUEST = "n8n-nodes-base.httpRequest"
 RESPOND = "n8n-nodes-base.respondToWebhook"
-GRAPH = "https://graph.microsoft.com/v1.0/me/messages"
+GRAPH = "https://graph.microsoft.com/v1.0"
+EXECUTE_TRIGGER = "n8n-nodes-base.executeWorkflowTrigger"
+ATTACHMENTS = "attachments"  # the emails table's column with the names of an email's attachments
+NAMES_NODE = "Attachment names"
 SET = "n8n-nodes-base.set"
 TELEGRAM = "n8n-nodes-base.telegram"
 # A mailbox's name in the list: what the collector writes in the "mailbox" column.
 LABEL = re.compile(r"[a-z0-9][a-z0-9._@-]{0,31}")
+# A Microsoft 365 shared mailbox's address (lowercase): it goes into Graph URLs and n8n expressions, so
+# nothing else is allowed (no quotes, no spaces, no slashes).
+SHARED_MAILBOX = re.compile(r"(?=.{3,254}$)[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 SCOPES_HINT = (
     "n8n refused the app's API key for this. In n8n, Settings → n8n API: give the app's key the "
@@ -300,6 +307,15 @@ class N8nAdmin:
             raise IntegrationError(f"The n8n workflow '{name}' was not found.", 502)
         return await self.workflow(found["id"])
 
+    async def table_columns(self, table_id: str) -> list[str]:
+        """The names of a data table's columns (n8n 2.47 answers a plain list)."""
+        answer = await self._call("GET", f"/data-tables/{table_id}/columns")
+        return [str(c.get("name")) for c in answer if isinstance(c, dict)] if isinstance(answer, list) else []
+
+    async def add_table_column(self, table_id: str, name: str, kind: str = "string") -> None:
+        """A new column after the others; the rows already there have nothing in it."""
+        await self._call("POST", f"/data-tables/{table_id}/columns", json={"name": name, "type": kind})
+
     async def runs(self, workflow_id: str, since: float) -> list[dict]:
         """A workflow's runs that n8n kept, newest first and with their data, back to about `since`
         (unix seconds), RUN_PAGES pages at most."""
@@ -381,8 +397,16 @@ def _shape(label: str, source: str, fields: dict[str, str]) -> list[dict]:
         _field("message_id", fields["message_id"]),
         _field("mailbox", label),
         _field("source", source),
-        *(_field(name, fields[name]) for name in ("from_name", "from_address", "subject", "received_at", "body")),
+        *(_field(name, fields[name]) for name in ("from_name", "from_address", "subject", "received_at", "body", ATTACHMENTS)),
     ]
+
+
+def _names(items: str) -> str:
+    """The attachments field from a JS list of file names (`items`): one name a line, each cut to 200
+    characters (a line break or other control character in a name becomes a space), 20 names at most
+    and 2000 characters in all; "" when there is none. Only the names: no file is read or kept."""
+    return (f"={{{{ ({items}).map(n => String(n || '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim().slice(0, 200))"
+            ".filter(n => n).slice(0, 20).join('\\n').slice(0, 2000) }}")
 
 
 _TEXT = ".replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ')"  # HTML → plain text
@@ -412,10 +436,59 @@ GRAPH_MESSAGE = {
         f" : String(($json.body && $json.body.content) || ''){_TEXT}).slice(0, 4000) }}}}"
     ),
 }
+# Where each trigger leaves the attachments' names. The IMAP node (format "resolved") always hands
+# the attachments over as binary data, each with its file name. The Gmail and Outlook triggers hand
+# over none without downloading the files, so the collector asks for the names alone (NAMES_NODE):
+# Gmail's message parts with only their file names, Graph's attachment list with only name and
+# isInline (pictures inside the text, like a signature's logo, are not listed).
+BINARY_NAMES = _names("Object.values($binary || {}).map(b => b && b.fileName)")
+GMAIL_NAMES = _names("[$json.payload || {}].flatMap(a => [a, ...(a.parts || []).flatMap(b => [b, ...(b.parts || []).flatMap(c => "
+                     "[c, ...(c.parts || [])])])]).map(p => p.filename)")
+GRAPH_NAMES = _names("($json.value || []).filter(a => !a.isInline).map(a => a.name)")
+GMAIL_PARTS = "payload(filename,parts(filename,parts(filename,parts(filename))))"  # what GMAIL_NAMES reads, and no more
+# What Process email's Set nodes write in the row: hand-made collectors send no attachments (n8n then
+# gives null), so it is "" for them.
+ROW_ATTACHMENTS = "={{ String($json.attachments || '').slice(0, 2000) }}"
 
 
-def _collector(name: str, trigger: dict, label: str, source: str, fields: dict, process_id: str, errors_id: str) -> dict:
+def _via(fields: dict[str, str], node: str) -> dict[str, str]:
+    """The same fields, read from the item of the node `node` (the trigger) rather than from the node
+    just before the shape (NAMES_NODE)."""
+    return {name: value.replace("$json", f"$('{node}').item.json") for name, value in fields.items()}
+
+
+def graph_mailbox(shared: str = "") -> str:
+    """Graph's address of a mailbox: the signed-in user's own (/me), or the shared mailbox `shared` the
+    user may use (/users/{address}; SHARED_MAILBOX allows nothing that needs quoting, quoted all the same)."""
+    return f"{GRAPH}/users/{quote(shared, safe='@')}" if shared else f"{GRAPH}/me"
+
+
+def _names_node(kind: str, credential: dict, shared: str) -> dict:
+    """Asks the provider for the names of the email's attachments, never the files. When it fails, the
+    email is still collected, without names."""
+    if kind == "gmail":
+        url = "={{ 'https://www.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent($json.id) }}"
+        query, credential_type = [("format", "full"), ("fields", GMAIL_PARTS)], "gmailOAuth2"
+    else:
+        url = f"={{{{ '{graph_mailbox(shared)}/messages/' + encodeURIComponent($json.id) + '/attachments' }}}}"
+        query, credential_type = [("$select", "name,isInline")], "microsoftOutlookOAuth2Api"
+    return _node(NAMES_NODE, HTTP_REQUEST, 4.2, [240, 0], {
+        "method": "GET", "url": url, "authentication": "predefinedCredentialType", "nodeCredentialType": credential_type,
+        "sendQuery": True, "queryParameters": {"parameters": [{"name": k, "value": v} for k, v in query]}, "options": {},
+    }, onError="continueRegularOutput", credentials={credential_type: {"id": credential["id"], "name": credential["name"]}})
+
+
+def _collector(name: str, trigger: dict, label: str, source: str, fields: dict, process_id: str, errors_id: str,
+               names: dict | None = None) -> dict:
+    """Trigger → MailFlow shape → Process email; with `names` (NAMES_NODE) between the trigger and the
+    shape (kept last in the list, so the shape stays the second node)."""
     shape, run = "MailFlow shape", "Process email"
+    step = 240 if names is None else 480
+    first = trigger["name"] if names is None else names["name"]
+    connections = {first: {"main": [[{"node": shape, "type": "main", "index": 0}]]},
+                   shape: {"main": [[{"node": run, "type": "main", "index": 0}]]}}
+    if names is not None:
+        connections[trigger["name"]] = {"main": [[{"node": names["name"], "type": "main", "index": 0}]]}
     return {
         "name": name,
         "settings": {"executionOrder": "v1", "errorWorkflow": errors_id},
@@ -426,7 +499,7 @@ def _collector(name: str, trigger: dict, label: str, source: str, fields: dict, 
                 "name": shape,
                 "type": SET,
                 "typeVersion": 3.4,
-                "position": [240, 0],
+                "position": [step, 0],
                 "parameters": {"assignments": {"assignments": _shape(label, source, fields)}, "options": {}},
             },
             {
@@ -434,14 +507,12 @@ def _collector(name: str, trigger: dict, label: str, source: str, fields: dict, 
                 "name": run,
                 "type": RUN_WORKFLOW,
                 "typeVersion": 1,
-                "position": [480, 0],
+                "position": [step + 240, 0],
                 "parameters": {"source": "database", "workflowId": process_id, "options": {}},
             },
+            *([names] if names is not None else []),
         ],
-        "connections": {
-            trigger["name"]: {"main": [[{"node": shape, "type": "main", "index": 0}]]},
-            shape: {"main": [[{"node": run, "type": "main", "index": 0}]]},
-        },
+        "connections": connections,
     }
 
 
@@ -460,15 +531,18 @@ def collector_workflow(label: str, credential: dict, process_id: str, errors_id:
         },
         "credentials": {"imap": {"id": credential["id"], "name": credential["name"]}},
     }
-    return _collector(f"MailFlow · From {label} (IMAP)", trigger, label, "imap", PARSED, process_id, errors_id)
+    fields = {**PARSED, ATTACHMENTS: BINARY_NAMES}
+    return _collector(f"MailFlow · From {label} (IMAP)", trigger, label, "imap", fields, process_id, errors_id)
 
 
-def signed_in_collector(kind: str, label: str, credential: dict, process_id: str, errors_id: str, since: datetime) -> dict:
+def signed_in_collector(kind: str, label: str, credential: dict, process_id: str, errors_id: str, since: datetime, shared: str = "") -> dict:
     """A collector for a mailbox connected by signing in (kind gmail or outlook): its inbox, read and
     unread, polled every minute from `since` on (the trigger's saved cursor; without it n8n would
-    start at the moment it is switched on)."""
+    start at the moment it is switched on). `shared`: a Microsoft 365 shared mailbox the signed-in
+    user may read; the trigger reaches it through the credential (useShared, oauth.client_data)."""
     name = f"New {label} email"
     every_minute = {"item": [{"mode": "everyMinute"}]}
+    names = _names_node(kind, credential, shared)
     if kind == "gmail":
         trigger = {
             "name": name,
@@ -480,7 +554,8 @@ def signed_in_collector(kind: str, label: str, credential: dict, process_id: str
             "credentials": {"gmailOAuth2": {"id": credential["id"], "name": credential["name"]}},
         }
         cursor = {name: {"lastTimeChecked": int(since.timestamp())}}  # one entry per trigger name, in seconds
-        workflow = _collector(f"MailFlow · From {label} (Gmail)", trigger, label, "gmail", PARSED, process_id, errors_id)
+        fields = {**_via(PARSED, name), ATTACHMENTS: GMAIL_NAMES}
+        workflow = _collector(f"MailFlow · From {label} (Gmail)", trigger, label, "gmail", fields, process_id, errors_id, names)
     else:
         trigger = {
             "name": name,
@@ -493,7 +568,8 @@ def signed_in_collector(kind: str, label: str, credential: dict, process_id: str
             "credentials": {"microsoftOutlookOAuth2Api": {"id": credential["id"], "name": credential["name"]}},
         }
         cursor = {"lastTimeChecked": since.strftime("%Y-%m-%dT%H:%M:%SZ")}
-        workflow = _collector(f"MailFlow · From {label} (Microsoft 365)", trigger, label, "outlook", GRAPH_MESSAGE, process_id, errors_id)
+        fields = {**_via(GRAPH_MESSAGE, name), ATTACHMENTS: GRAPH_NAMES}
+        workflow = _collector(f"MailFlow · From {label} (Microsoft 365)", trigger, label, "outlook", fields, process_id, errors_id, names)
     return {**workflow, "staticData": {f"node:{name}": cursor}}
 
 
@@ -535,12 +611,13 @@ def _link(*names: str | None) -> dict:
     return {"main": [[{"node": name, "type": "main", "index": 0}] if name else [] for name in names]}
 
 
-def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_id: str, errors_id: str) -> dict:
+def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_id: str, errors_id: str, shared: str = "") -> dict:
     """The reply workflow of one mailbox connected by signing in (a node's credential is fixed, so each
     mailbox has its own). Like MailFlow · Reply: the app posts {id: Message-ID, text} with its secret;
     the email is looked up in the data table (only one of this mailbox), found in the mailbox by its
     Message-ID, answered in its conversation, set to waiting; the answer is sent, cannot or not_found.
-    Outlook answers through Graph with Mail.Read + Mail.Send only (n8n's Outlook node would need Mail.ReadWrite)."""
+    Outlook answers through Graph with Mail.Read + Mail.Send only (n8n's Outlook node would need Mail.ReadWrite);
+    a shared mailbox (`shared`) under /users/{address}, with Mail.Read.Shared + Mail.Send.Shared."""
     text = "$('Reply webhook').first().json.body.text"
     nodes = [
         _node("Reply webhook", WEBHOOK, 2, [0, 0], {
@@ -571,12 +648,13 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
             }, webhookId=str(uuid.uuid4()), credentials=gmail),
         ]
     else:
+        messages = graph_mailbox(shared) + "/messages"
         graph = {"authentication": "predefinedCredentialType", "nodeCredentialType": "microsoftOutlookOAuth2Api"}
         outlook = {"microsoftOutlookOAuth2Api": {"id": credential["id"], "name": credential["name"]}}
         escaped = f"String({text}).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\r?\\n/g, '<br>')"
         nodes += [
             _node("Find in mailbox", HTTP_REQUEST, 4.2, [660, -80], {
-                "method": "GET", "url": GRAPH, **graph, "sendQuery": True,
+                "method": "GET", "url": messages, **graph, "sendQuery": True,
                 "queryParameters": {"parameters": [
                     {"name": "$filter", "value": "={{ \"internetMessageId eq '\" + String($json.message_id).replace(/'/g, \"''\") + \"'\" }}"},
                     {"name": "$select", "value": "id"},
@@ -587,7 +665,7 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
             _if("Found?", [880, -80], _condition("={{ ($json.value && $json.value[0] && $json.value[0].id) || '' }}", "notEmpty", single=True)),
             # Graph answers 202 with no body: alwaysOutputData lets the row be set to waiting after it.
             _node("Send reply", HTTP_REQUEST, 4.2, [1100, -160], {
-                "method": "POST", "url": f"={{{{ '{GRAPH}/' + encodeURIComponent($json.value[0].id) + '/reply' }}}}", **graph,
+                "method": "POST", "url": f"={{{{ '{messages}/' + encodeURIComponent($json.value[0].id) + '/reply' }}}}", **graph,
                 "sendBody": True, "specifyBody": "json", "jsonBody": f"={{{{ JSON.stringify({{ comment: {escaped} }}) }}}}", "options": {},
             }, alwaysOutputData=True, credentials=outlook),
         ]
@@ -618,6 +696,44 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
             "Set waiting": _link("Respond sent"),
         },
     }
+
+
+# --- attachment names in Process email (an install made before they were kept) ----------------------------
+
+
+def emails_table(workflow: dict) -> str:
+    """The id of the data table Process email saves its rows in (its insert node), or ""."""
+    for node in workflow.get("nodes", []):
+        parameters = node.get("parameters") or {}
+        if node.get("type") == DATA_TABLE and parameters.get("operation") == "insert":
+            return _locator_value(parameters.get("dataTableId", ""))
+    return ""
+
+
+def with_attachments(workflow: dict) -> dict | None:
+    """A copy of Process email that passes the collectors' attachment names on to the row it saves, or
+    None when it does already. What is missing is added, nothing else changes: the input of its trigger
+    (n8n drops an input the trigger does not list) and the field in each Set node that builds the row
+    (the ones with the body); "Save email" maps every field to the column of the same name."""
+    changed = copy.deepcopy(workflow)
+    added = False
+    for node in changed.get("nodes", []):
+        parameters = node.get("parameters") or {}
+        if node.get("type") == EXECUTE_TRIGGER:
+            # From version 1.1 the trigger lists its inputs, unless it was set to pass everything on.
+            if node.get("typeVersion", 1) < 1.1 or parameters.get("inputSource", "workflowInputs") != "workflowInputs":
+                continue
+            inputs = parameters.setdefault("workflowInputs", {}).setdefault("values", [])
+            if not any(i.get("name") == ATTACHMENTS for i in inputs):
+                inputs.append({"name": ATTACHMENTS})
+                added = True
+        elif node.get("type") == SET:
+            fields = (parameters.get("assignments") or {}).get("assignments") or []
+            names = [f.get("name") for f in fields]
+            if "body" in names and ATTACHMENTS not in names:
+                fields.insert(names.index("body") + 1, _field(ATTACHMENTS, ROW_ATTACHMENTS))
+                added = True
+    return changed if added else None
 
 
 # --- the AI model -------------------------------------------------------------------------------------

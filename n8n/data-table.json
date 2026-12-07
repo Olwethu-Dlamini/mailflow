@@ -68,6 +68,10 @@
     {
       "name": "sender",
       "type": "string"
+    },
+    {
+      "name": "attachments",
+      "type": "string"
     }
   ]
 }

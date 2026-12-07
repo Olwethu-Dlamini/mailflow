@@ -6,7 +6,9 @@ tells it through its public API: a run of MailFlow · Errors (.planning-mailflow
 """
 
 import asyncio
+import copy
 import dataclasses
+import json
 import logging
 import sys
 from datetime import UTC, date, datetime
@@ -23,7 +25,7 @@ from test_web import SETTINGS, FakeEngine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deck"))
 import demo_n8n
-from demo_n8n import ERRORS_ID, PROCESS_ID
+from demo_n8n import EMAILS_TABLE, ERRORS_ID, PROCESS_ID
 
 NOW = 1_796_300_000.0  # 3 Dec 2026, 12:13 UTC
 MINUTE = 60
@@ -232,6 +234,67 @@ def test_setting_up_mailflow_errors_is_tried_again_when_n8n_refused_it_once(worl
     world.n8n.refuse.clear()
     world.round(NOW + 5 * MINUTE)
     assert errors["active"] and errors["settings"]["saveDataSuccessExecution"] == "all"
+
+
+# --- attachment names on an install made before they were kept ------------------------------------
+
+
+COLUMNS_PATH = f"/data-tables/{EMAILS_TABLE}/columns"
+
+
+def made_before_attachments(world: World) -> dict:
+    """The emails table and Process email as an install before 1.3 has them (no attachments); a copy of Process email."""
+    world.n8n.tables[EMAILS_TABLE] = [c for c in demo_n8n.COLUMNS if c[0] != "attachments"]
+    process = world.n8n.workflows[PROCESS_ID]
+    for node in process["nodes"]:
+        parameters = node["parameters"]
+        if "workflowInputs" in parameters:
+            parameters["workflowInputs"]["values"] = [v for v in parameters["workflowInputs"]["values"] if v["name"] != "attachments"]
+        if "assignments" in parameters:
+            parameters["assignments"]["assignments"] = [a for a in parameters["assignments"]["assignments"] if a["name"] != "attachments"]
+    return copy.deepcopy(process)
+
+
+def fields(process: dict, name: str) -> list[str]:
+    return [a["name"] for a in next(n for n in process["nodes"] if n["name"] == name)["parameters"]["assignments"]["assignments"]]
+
+
+def test_an_older_install_gets_the_attachments_column_then_process_email_passes_the_names_on_once(world):
+    before = made_before_attachments(world)
+    world.round()
+    assert ("attachments", "string") in world.n8n.tables[EMAILS_TABLE]
+    process = world.n8n.workflows[PROCESS_ID]
+    trigger = next(n for n in process["nodes"] if n["type"] == integrations.EXECUTE_TRIGGER)
+    assert trigger["parameters"]["workflowInputs"]["values"][-1] == {"name": "attachments"}  # n8n drops an input it does not list
+    for name in ("Rule tags", "AI tags"):  # the Set nodes that build the row "Save email" saves
+        assert fields(process, name)[fields(process, name).index("body") + 1] == "attachments"
+    # The column first: n8n refuses to save a row with a column its table does not have.
+    changes = [call for call in world.n8n.calls if call in (("POST", COLUMNS_PATH), ("PUT", f"/workflows/{PROCESS_ID}"))]
+    assert changes == [("POST", COLUMNS_PATH), ("PUT", f"/workflows/{PROCESS_ID}")]
+    (backup,) = world.store.backups(PROCESS_ID)
+    assert json.loads(backup["body"])["nodes"] == before["nodes"]  # saved as it was, before the change
+    changed = copy.deepcopy(process)
+    world.round(NOW + 5 * MINUTE)  # later rounds leave it be
+    restarted = Watchdog(N8nAdmin(SETTINGS, transport=httpx.MockTransport(world.n8n)), world.engine, world.store, lambda: world.now)
+    asyncio.run(restarted.check())  # and so does the next start of the app: there is nothing left to add
+    assert [call for call in world.n8n.calls if call in (("POST", COLUMNS_PATH), ("PUT", f"/workflows/{PROCESS_ID}"))] == changes
+    assert world.n8n.workflows[PROCESS_ID] == changed and len(world.store.backups(PROCESS_ID)) == 1
+    assert [c for c in world.n8n.tables[EMAILS_TABLE] if c[0] == "attachments"] == [("attachments", "string")]
+
+
+def test_when_n8n_refuses_the_column_process_email_is_left_alone_and_a_later_round_tries_again(world, caplog):
+    before = made_before_attachments(world)
+    world.n8n.refuse.add(("POST", "/data-tables"))  # e.g. a key without the data table column scopes
+    with caplog.at_level(logging.WARNING, logger="mailflow.watchdog"):
+        world.round()
+        world.round(NOW + 5 * MINUTE)
+    assert world.n8n.workflows[PROCESS_ID]["nodes"] == before["nodes"] and not world.store.backups(PROCESS_ID)
+    assert sum("attachment names cannot be kept yet" in r.getMessage() for r in caplog.records) == 1  # said once
+    assert "dataTableColumn:create" in caplog.text
+    world.n8n.refuse.clear()
+    world.round(NOW + 10 * MINUTE)
+    assert ("attachments", "string") in world.n8n.tables[EMAILS_TABLE]
+    assert "attachments" in fields(world.n8n.workflows[PROCESS_ID], "AI tags")
 
 
 # --- Telegram notices through MailFlow · Notify (notify.py), checked each round ---------------------
