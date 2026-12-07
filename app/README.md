@@ -304,7 +304,8 @@ If the new version misbehaves, `sudo bash /opt/mailflow/app/deploy/deploy-all.sh
 the version and the data from just before the last deploy (anything done in MailFlow since then is
 lost; the emails live in n8n and are not touched). `MAILFLOW_PROXY=none` skips the srv1 question.
 
-Accounts from the server: `sudo docker compose exec mailflow mailflow user list|reset|disable|enable --email …`;
+Accounts from the server: `sudo docker compose exec mailflow mailflow user list|reset|disable|enable --email …`
+(`mailflow user count --active`: how many can sign in);
 delete one (it asks you to type the address): `sudo docker compose exec -it mailflow mailflow user delete EMAIL`.
 
 ## Publish through srv1

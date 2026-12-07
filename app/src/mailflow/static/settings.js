@@ -1180,7 +1180,7 @@ function requestRow(r) {
       el("span", { class: "set-row-main" },
         el("b", { text: r.name }),
         el("span", { class: "muted" },
-          el("a", { href: `mailto:${r.email}`, text: r.email }), ` · ${r.team_size} people · ${showTime(r.at * 1000, fullTime)}`)),
+          el("a", { href: `mailto:${encodeURIComponent(r.email)}`, text: r.email }), ` · ${r.team_size} people · ${showTime(r.at * 1000, fullTime)}`)),
       r.handled_at ? el("span", { class: "chip on", text: "Handled" })
         : el("button", { type: "button", class: "btn small", onclick: () => markHandled(r) }, "Mark handled")),
     el("p", { class: "request-message", text: r.message }));

@@ -271,8 +271,10 @@ function loadOtherViews() {
     api(`/api/inbox?${q}`).then((data) => {
       // Changes made since it was asked for may be missing from it: make them again (moving rows
       // is safe to repeat; the counts, the same for every list, come from the list on screen).
+      // Its number of matches is left as the server gave it: the server may already have counted
+      // the change, and counting it again would be one off.
       if (seen !== statusChanges) {
-        for (const change of recentChanges.filter((c) => c.n > seen)) placeRow(key, data, change.now, change.was);
+        for (const change of recentChanges.filter((c) => c.n > seen)) placeRow(key, data, change.now);
         data.counts = { ...inbox.counts };
       }
       if (!lists.has(key)) lists.set(key, data);
@@ -1003,7 +1005,7 @@ function applyLocally(id, patch, known = null) {
     for (const [view, inView] of Object.entries(IN_VIEW)) list.counts[view] += (inView(now) ? 1 : 0) - (inView(was) ? 1 : 0);
     placeRow(key, list, now, was);
   }
-  recentChanges.push({ n: statusChanges + 1, was, now });
+  recentChanges.push({ n: statusChanges + 1, now });
   if (recentChanges.length > 50) recentChanges.shift();
   return now;
 }
@@ -1237,18 +1239,24 @@ function twoStepView(view, data = {}) {
   const close = el("button", { type: "button", class: "btn", onclick: () => dialog.close() }, view === "codes" ? "Done" : "Close");
   let body;
   if (view === "off") {
-    const start = el("button", { type: "button", class: "btn primary", onclick: async () => {
+    // The current password first: a session left open must not let someone else add their phone.
+    const password = el("input", { name: "password", type: "password", autocomplete: "current-password", required: true });
+    const start = el("button", { type: "submit", class: "btn primary" }, "Set it up");
+    const form = el("form", { method: "dialog", onsubmit: async (event) => {
+      event.preventDefault();
       start.disabled = true;
       try {
-        twoStepView("scan", await api("/api/me/two-step", { method: "POST" }));
+        twoStepView("scan", await api("/api/me/two-step", { method: "POST", body: { password: password.value } }));
       } catch (problem) {
         fail(problem.message);
         start.disabled = false;
       }
-    } }, "Set it up");
-    body = [
+    } },
       el("p", { class: "muted", text: "With it on, signing in with your password also asks for a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, Aegis…). Continue with Google asks for no code here: Google has its own." }),
-      error, el("div", { class: "row-buttons" }, start, close)];
+      el("label", {}, "Your password", password),
+      error, el("div", { class: "row-buttons" }, start, close));
+    body = [form];
+    queueMicrotask(() => password.focus());
   } else if (view === "scan") {
     const code = el("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: "6", required: true });
     const confirm = el("button", { type: "submit", class: "btn primary" }, "Turn on");

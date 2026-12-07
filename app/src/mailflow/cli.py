@@ -1,6 +1,7 @@
 """Commands for the server: accounts, e.g. the first admin, and the label set the AI starts with.
 
     docker compose exec mailflow mailflow user add --email you@example.com --name You --admin
+    docker compose exec mailflow mailflow user count --active
     docker compose exec mailflow mailflow labels set --preset support
     docker compose exec -it mailflow mailflow user delete someone@example.com
 
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("reset", "disable", "enable"):
         user.add_parser(action, help=f"{action} an account").add_argument("--email", required=True)
     user.add_parser("list", help="list accounts")
+    user.add_parser("count", help="how many accounts there are").add_argument(
+        "--active", action="store_true", help="only those not disabled (what billing counts)")
     user.add_parser("delete", help="delete an account and what is kept about it (asks first)").add_argument("email")
     labels = groups.add_parser("labels", help="the labels the AI sorts with").add_subparsers(dest="action", required=True)
     labels.add_parser("set", help="start from a label set (the installer runs it; n8n gets the same set)").add_argument(
@@ -58,11 +61,19 @@ def main(argv: list[str] | None = None) -> int:
             flags = ", ".join(f for f, on in (("admin", u.is_admin), ("disabled", not u.active)) if on)
             print(f"{u.email}\t{u.name}\t{flags}")
         return 0
+    if args.action == "count":
+        print(sum(1 for u in store.list_users() if u.active or not args.active))
+        return 0
     if args.action == "add":
+        try:
+            name = auth.check_name(args.name)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
         if store.user_by_email(args.email):
             print(f"{args.email.strip().lower()} already has an account", file=sys.stderr)
             return 1
-        store.add_user(args.email, args.name, auth.hash_password(_ask_password()), args.admin)
+        store.add_user(args.email, name, auth.hash_password(_ask_password()), args.admin)
         print(f"Added {args.email.strip().lower()}")
         return 0
 

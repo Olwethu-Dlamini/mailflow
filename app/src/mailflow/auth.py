@@ -15,7 +15,7 @@ The page is on the internet, so:
 - Two-step sign-in (TOTP, RFC 6238: SHA-1, 6 digits, 30-second steps, one step either side): with it on,
   a right password gives no session but a signed challenge (CHALLENGE_SECONDS); the code that follows
   counts toward the same lockouts, and a code (its step) works once. Recovery codes: RECOVERY_CODES,
-  single-use, only their SHA-256 kept. The secret is sealed with MAILFLOW_SECRET_KEY when there is one.
+  single-use, 80 random bits each so their SHA-256 (all that is kept) cannot be guessed back. The secret is sealed with MAILFLOW_SECRET_KEY when there is one.
   MAILFLOW_REQUIRE_2FA (admins | all) sends people without it to set it up before their first session.
   Google sign-in asks for no code: Google has its own second step.
 - A password reset link (sent by email) is a random token, only its SHA-256 stored, for RESET_SECONDS,
@@ -31,6 +31,7 @@ import re
 import secrets
 import struct
 import threading
+import unicodedata
 from contextlib import contextmanager
 from urllib.parse import quote
 
@@ -58,6 +59,7 @@ TOTP_DIGITS = 6
 TOTP_DRIFT = 1  # steps either side accepted (a phone's clock may be off by up to 30 seconds)
 CHALLENGE_SECONDS = 5 * 60  # between the right password and the code
 RECOVERY_CODES = 10
+RECOVERY_GROUPS = 4  # of 5 hex digits: 80 random bits, read out as 1a2b3-c4d5e-6f7a8-b9c0d
 RESET_SECONDS = 30 * 60  # a password reset link works this long
 RESETS_PER_ADDRESS = 3  # reset emails asked for one address in LOCK_SECONDS
 RESETS_PER_IP = 10  # and from one client address
@@ -128,6 +130,17 @@ _DUMMY_HASH = hash_password(secrets.token_hex(16))
 def check_password_rule(password: str) -> None:
     if len(password) < MIN_PASSWORD:
         raise ValueError(f"The password needs at least {MIN_PASSWORD} characters.")
+
+
+def check_name(name: str) -> str:
+    """A person's name, trimmed. No tabs, newlines or other control characters: lists of accounts
+    (the app's and `mailflow user list`) put one per line, with tabs between the fields."""
+    name = name.strip()
+    if not name:
+        raise ValueError("A name is needed.")
+    if any(unicodedata.category(c) == "Cc" for c in name):
+        raise ValueError("A name cannot have tabs, line breaks or other control characters.")
+    return name
 
 
 def _token_hash(token: str) -> str:
@@ -250,6 +263,15 @@ def _clean_code(code: str) -> str:
     return re.sub(r"[\s-]", "", code).lower()
 
 
+def new_recovery_code() -> str:
+    digits = secrets.token_hex(RECOVERY_GROUPS * 5 // 2)
+    return "-".join(digits[i:i + 5] for i in range(0, len(digits), 5))
+
+
+def _is_recovery_code(code: str) -> bool:
+    return re.fullmatch(rf"[0-9a-f]{{{RECOVERY_GROUPS * 5}}}", _clean_code(code)) is not None
+
+
 def _recovery_hash(code: str) -> str:
     return hashlib.sha256(_clean_code(code).encode()).hexdigest()
 
@@ -309,7 +331,7 @@ def enrol_finish(store: Store, vault: Vault, user: User, code: str, client_ip: s
         raise LoginRefused("Start setting up two-step sign-in again.")
     code = _clean_code(code)
     step = _matching_step(_unseal(vault, saved["secret"]), code, now) if re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", code) else None
-    codes = [f"{secrets.token_hex(3)[:5]}-{secrets.token_hex(3)[:5]}" for _ in range(RECOVERY_CODES)]
+    codes = [new_recovery_code() for _ in range(RECOVERY_CODES)]
     if step is None or not store.confirm_totp(user.id, step, [_recovery_hash(c) for c in codes]):
         raise LoginRefused("Wrong code. Check the time on your phone and type the newest code.")
     store.drop_attempts(attempt)
@@ -332,12 +354,16 @@ def turn_off(store: Store, vault: Vault, user: User, proof: str, client_ip: str,
     if not user.two_step:
         return
     email_key, ip_key = f"email:{user.email}", _ip_key(client_ip)
-    if not user.google_only and not re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", _clean_code(proof)) and len(proof) >= MIN_PASSWORD:
+    is_code = re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", _clean_code(proof)) or _is_recovery_code(proof)
+    if not user.google_only and not is_code and len(proof) >= MIN_PASSWORD:
         check_current_password(store, user, proof, client_ip, now)
     else:
         attempt = _attempt(store, email_key, ip_key, now)
         if not _code_ok(store, vault, user, proof, now):
-            raise LoginRefused("Wrong code or password.")
+            # A password may look like a recovery code (hex from a password manager): try it as one too.
+            if user.google_only or not _is_recovery_code(proof):
+                raise LoginRefused("Wrong code or password.")
+            check_current_password(store, user, proof, client_ip, now)
         store.drop_attempts(attempt)
     store.clear_totp(user.id)
 

@@ -297,6 +297,16 @@ def test_when_n8n_refuses_the_column_process_email_is_left_alone_and_a_later_rou
     assert "attachments" in fields(world.n8n.workflows[PROCESS_ID], "AI tags")
 
 
+def test_without_process_email_yet_a_later_round_still_keeps_the_attachment_names(world):
+    before = made_before_attachments(world)
+    del world.n8n.workflows[PROCESS_ID]  # not imported yet
+    world.round()
+    world.n8n.workflows[PROCESS_ID] = before
+    world.round(NOW + 5 * MINUTE)
+    assert ("attachments", "string") in world.n8n.tables[EMAILS_TABLE]
+    assert "attachments" in fields(world.n8n.workflows[PROCESS_ID], "AI tags")
+
+
 # --- Telegram notices through MailFlow · Notify (notify.py), checked each round ---------------------
 
 
@@ -361,3 +371,20 @@ def test_the_microsoft_secret_notice_is_sent_at_most_once_a_day(world):
     far.emailed("sales@", NOW)
     far.round()
     assert far.texts() == []
+
+
+def test_a_round_lists_the_workflows_once_and_a_notify_failure_is_logged_once(world, caplog):
+    told = Told()
+    told.emailed("sales@", NOW)
+    told.round()
+    assert told.n8n.calls.count(("GET", "/workflows")) == 1
+    reply = next(key for key, w in told.n8n.workflows.items() if w["name"] == integrations.REPLY_NAME)
+    told.n8n.workflows = {key: w for key, w in told.n8n.workflows.items() if w["name"] != NOTIFY_NAME}
+    saved = told.n8n.workflows.pop(reply)  # MailFlow · Notify cannot be made again without it
+    with caplog.at_level(logging.WARNING, logger="mailflow.notify"):
+        told.round(NOW + MINUTE)
+        told.round(NOW + 2 * MINUTE)
+    assert sum("could not be set up" in r.getMessage() for r in caplog.records) == 1
+    told.n8n.workflows[reply] = saved
+    told.round(NOW + 3 * MINUTE)
+    assert NOTIFY_NAME in {w["name"] for w in told.n8n.workflows.values()}

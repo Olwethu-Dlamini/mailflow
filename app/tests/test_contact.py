@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_web import ORIGIN, PASSWORD, SETTINGS, FakeEngine
 
-from mailflow import auth, notify
+from mailflow import auth, contact, notify
 from mailflow.integrations import N8nAdmin
 from mailflow.store import Store
 from mailflow.web import create_app
@@ -147,3 +147,21 @@ def test_the_alerts_chat_hears_of_a_new_request_when_alerts_are_set_up(alerts):
     expected = "MailFlow: a new request from Ann Buyer <ann@buyer.example>, 6–20 people. Read it in Settings → Requests."
     assert [(n["chat_id"], n["text"]) for n in n8n.notices] == ([("100200300", expected)] if alerts else [])
     assert len(store.contact_requests(10)) == 1
+
+
+def test_a_bot_uses_up_no_allowance_and_past_the_hourly_cap_requests_are_kept_without_a_notice(monkeypatch):
+    n8n = demo_n8n.FakeN8n()
+    settings = dataclasses.replace(SETTINGS, hosted_price="$15", contact_email="sales@example.com", trusted_proxy="testclient")
+    admin = N8nAdmin(settings, transport=httpx.MockTransport(n8n))
+    store = Store(":memory:")
+    assert asyncio.run(notify.publish(admin, store, None, 0.0))
+    client = TestClient(create_app(settings, FakeEngine(), store, n8n_admin=admin), base_url=ORIGIN)
+    monkeypatch.setattr(contact, "ALL_PER_HOUR", 2)
+    for _ in range(5):  # the hidden field filled in: counted toward nothing
+        assert send(client, {**REQUEST, "website": "https://spam.example"}).json() == {"ok": True}
+    assert send(client, {**REQUEST, "name": "Ann\nFake line"}).json() == {"ok": True}
+    assert send(client, {**REQUEST, "name": "Ben"}, ip="203.0.113.9").json() == {"ok": True}
+    assert send(client, {**REQUEST, "name": "Cy"}, ip="203.0.113.10").json() == {"ok": True}  # past the cap: kept, not told
+    assert [n["text"].split(" <")[0] for n in n8n.notices] == ["MailFlow: a new request from Ann Fake line", "MailFlow: a new request from Ben"]
+    assert sorted(r["name"] for r in store.contact_requests(10)) == ["Ann\nFake line", "Ben", "Cy"]
+    assert [send(client).status_code for _ in range(3)] == [200, 200, 429]  # Ann's address: its own limit still holds
