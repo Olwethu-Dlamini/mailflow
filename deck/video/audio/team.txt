@@ -1,1 +1,1 @@
-en-US-AndrewNeural	Under Team, admins add people, choose whether they are staff or admin, reset a password, or switch an account off.
+en-US-AndrewNeural	Under Team, admins add people, choose whether they are staff or admin, and choose which mailboxes each one sees. They can reset a password or two-step sign-in, switch an account off, or delete it.
