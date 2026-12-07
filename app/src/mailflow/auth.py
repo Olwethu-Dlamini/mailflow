@@ -12,18 +12,33 @@ The page is on the internet, so:
 - "Continue with Google" opens a session only for an existing, active account: matched on Google's
   account id once linked, else on the verified email (which links it) when Google is the authority
   for that address (Gmail, or a Workspace domain the token names). No account is ever created.
+- Two-step sign-in (TOTP, RFC 6238: SHA-1, 6 digits, 30-second steps, one step either side): with it on,
+  a right password gives no session but a signed challenge (CHALLENGE_SECONDS); the code that follows
+  counts toward the same lockouts, and a code (its step) works once. Recovery codes: RECOVERY_CODES,
+  single-use, only their SHA-256 kept. The secret is sealed with MAILFLOW_SECRET_KEY when there is one.
+  MAILFLOW_REQUIRE_2FA (admins | all) sends people without it to set it up before their first session.
+  Google sign-in asks for no code: Google has its own second step.
+- A password reset link (sent by email) is a random token, only its SHA-256 stored, for RESET_SECONDS,
+  used once, and gone when the password changes; using it ends every session of that person.
+  Asking for one gets the same answer whether or not the address has an account.
 """
 
 import base64
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
+import struct
 import threading
 from contextlib import contextmanager
+from urllib.parse import quote
+
+import segno
 
 from .google import Identity
 from .store import NOTES_SECONDS, Store, User, normal_email
+from .vault import Vault, VaultLocked
 
 MIN_PASSWORD = 12
 LOCK_AFTER = 5
@@ -38,18 +53,40 @@ MAILBOX_STARTS_CAP = 100  # mailboxes being connected at once (admins only)
 HASH_SLOTS = 2  # passwords checked at the same time
 HASH_WAIT = 10  # seconds a sign-in waits for a free slot
 PRUNE_EVERY = 60  # seconds between clean-ups of old rows
+TOTP_STEP = 30  # seconds
+TOTP_DIGITS = 6
+TOTP_DRIFT = 1  # steps either side accepted (a phone's clock may be off by up to 30 seconds)
+CHALLENGE_SECONDS = 5 * 60  # between the right password and the code
+RECOVERY_CODES = 10
+RESET_SECONDS = 30 * 60  # a password reset link works this long
+RESETS_PER_ADDRESS = 3  # reset emails asked for one address in LOCK_SECONDS
+RESETS_PER_IP = 10  # and from one client address
+REQUIRE_2FA = ("off", "admins", "all")  # MAILFLOW_REQUIRE_2FA
 
 _N, _R, _P = 2**14, 8, 1
 REFUSED = "Wrong email or password."
 LOCKED = "Too many failed logins. Try again in 15 minutes."
 BUSY = "Too many sign-ins at once. Try again in a moment."
 NO_GOOGLE_ACCOUNT = "This Google account has no MailFlow account."
+WRONG_CODE = "Wrong code, or a code used already. Wait for the next one, or use a recovery code."
+EXPIRED = "This sign-in took too long. Sign in again."
+RESET_EXPIRED = "This reset link was used already, or is older than 30 minutes. Ask for a new one."
+TOO_MANY_RESETS = "Too many reset emails asked for. Try again in 15 minutes."
 
 _hash_slots = threading.BoundedSemaphore(HASH_SLOTS)
 
 
 class LoginRefused(Exception):
     pass
+
+
+class CodeNeeded(Exception):
+    """The password was right; no session yet. `challenge` (signed, CHALLENGE_SECONDS) goes with the
+    code (finish_login), or, when `enrol`, with setting two-step sign-in up first (enrol_begin)."""
+
+    def __init__(self, challenge: str, enrol: bool):
+        super().__init__("code needed")
+        self.challenge, self.enrol = challenge, enrol
 
 
 def _b64(data: bytes) -> str:
@@ -118,8 +155,9 @@ def _attempt(store: Store, email_key: str, ip_key: str, now: float) -> list[int]
     return ids
 
 
-def login(store: Store, email: str, password: str, client_ip: str, now: float) -> tuple[str, User]:
-    """Returns (session token, user) or raises LoginRefused."""
+def login(store: Store, email: str, password: str, client_ip: str, now: float, require: str = "off") -> tuple[str, User]:
+    """Returns (session token, user), or raises LoginRefused, or CodeNeeded when a code must follow
+    (two-step sign-in on, or `require`d by MAILFLOW_REQUIRE_2FA and not set up yet)."""
     email = normal_email(email)
     email_key, ip_key = f"email:{email}", _ip_key(client_ip)
     _prune(store, now)
@@ -135,8 +173,203 @@ def login(store: Store, email: str, password: str, client_ip: str, now: float) -
         raise LoginRefused(REFUSED)  # the attempt stays counted as a failure
 
     store.drop_attempts(attempt)
+    if user.two_step or needs_two_step(user, require):
+        # Earlier failures stay counted until the code is right too: the password alone must not
+        # wipe the count, or someone holding it could guess codes without limit.
+        raise CodeNeeded(_challenge(store, user, "enrol" if not user.two_step else "code", now), enrol=not user.two_step)
     store.forget_failures(email_key)
     return _open_session(store, user, now)
+
+
+def needs_two_step(user: User, require: str) -> bool:
+    """MAILFLOW_REQUIRE_2FA asks this person to have two-step sign-in."""
+    return require == "all" or (require == "admins" and user.is_admin)
+
+
+def _challenge_key(store: Store) -> bytes:
+    """The key challenges are signed with: made once, kept in the app's database."""
+    return bytes.fromhex(store.setting_once("challenge_key", secrets.token_hex(32)))
+
+
+def _challenge_mac(store: Store, payload: str, user: User) -> str:
+    # The password hash takes part: a password change ends every challenge made before it.
+    message = f"{payload}|{user.pw_hash}".encode()
+    return base64.urlsafe_b64encode(hmac.new(_challenge_key(store), message, hashlib.sha256).digest()).decode().rstrip("=")
+
+
+def _challenge(store: Store, user: User, purpose: str, now: float) -> str:
+    payload = f"{purpose}.{user.id}.{int(now)}"
+    return f"{payload}.{_challenge_mac(store, payload, user)}"
+
+
+def _challenged(store: Store, challenge: str, purpose: str, now: float) -> User:
+    """The person a challenge made in the last CHALLENGE_SECONDS names; LoginRefused(EXPIRED) otherwise."""
+    try:
+        kind, user_id, at, mac = challenge.split(".")
+        user = store.user_by_id(int(user_id)) if kind == purpose else None
+        fresh = 0 <= now - int(at) <= CHALLENGE_SECONDS
+    except (ValueError, OverflowError):  # not ours, or an id too large for SQLite
+        raise LoginRefused(EXPIRED) from None
+    if not (user and user.active and fresh and hmac.compare_digest(mac.encode(), _challenge_mac(store, f"{kind}.{user_id}.{at}", user).encode())):
+        raise LoginRefused(EXPIRED)
+    return user
+
+
+def _seal(vault: Vault, secret: str) -> str:
+    return f"v:{vault.seal(secret).decode()}" if vault.ready else f"p:{secret}"
+
+
+def _unseal(vault: Vault, stored: str) -> str:
+    kind, _, value = stored.partition(":")
+    if kind == "p":
+        return value
+    try:
+        return vault.open(value.encode())
+    except VaultLocked:
+        raise LoginRefused("Two-step sign-in cannot be checked: MAILFLOW_SECRET_KEY changed. Ask an admin to turn it off for you.") from None
+
+
+def totp(secret: str, step: int) -> str:
+    """The RFC 6238 code for one 30-second step (HOTP, RFC 4226, with SHA-1)."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 10**TOTP_DIGITS).zfill(TOTP_DIGITS)
+
+
+def _matching_step(secret: str, code: str, now: float) -> int | None:
+    here = int(now // TOTP_STEP)
+    for step in range(here - TOTP_DRIFT, here + TOTP_DRIFT + 1):
+        if hmac.compare_digest(totp(secret, step), code):
+            return step
+    return None
+
+
+def _clean_code(code: str) -> str:
+    return re.sub(r"[\s-]", "", code).lower()
+
+
+def _recovery_hash(code: str) -> str:
+    return hashlib.sha256(_clean_code(code).encode()).hexdigest()
+
+
+def _code_ok(store: Store, vault: Vault, user: User, code: str, now: float) -> bool:
+    """A right code from the app (its step not used before) or an unused recovery code; uses it up."""
+    code = _clean_code(code)
+    if re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", code):
+        saved = store.totp(user.id)
+        if not (saved and saved["confirmed"]):
+            return False
+        step = _matching_step(_unseal(vault, saved["secret"]), code, now)
+        return step is not None and store.use_totp_step(user.id, step)
+    return bool(code) and store.use_recovery_code(user.id, _recovery_hash(code))
+
+
+def finish_login(store: Store, vault: Vault, challenge: str, code: str, client_ip: str, now: float) -> tuple[str, User]:
+    """The second step: the challenge from login() and a code. Every wrong code counts toward the
+    same lockouts as a wrong password."""
+    user = _challenged(store, challenge, "code", now)
+    email_key, ip_key = f"email:{user.email}", _ip_key(client_ip)
+    attempt = _attempt(store, email_key, ip_key, now)
+    if not _code_ok(store, vault, user, code, now):
+        raise LoginRefused(WRONG_CODE)
+    store.drop_attempts(attempt)
+    store.forget_failures(email_key)
+    return _open_session(store, user, now)
+
+
+def _otpauth(user: User, secret: str) -> str:
+    """What an authenticator app reads from the QR code."""
+    label = quote(f"MailFlow:{user.email}")
+    return f"otpauth://totp/{label}?secret={secret}&issuer=MailFlow&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_STEP}"
+
+
+def qr_data_uri(text: str) -> str:
+    """A QR code as an SVG data: address, drawn here: the page asks no other site for it (CSP 'self')."""
+    return segno.make(text, error="m").svg_data_uri(scale=5, border=2, dark="#111", light="#fff")
+
+
+def enrol_begin(store: Store, vault: Vault, user: User, now: float) -> dict:
+    """A new secret for this person, not yet asked at sign-in: {secret, uri, qr}."""
+    if user.google_only:
+        raise LoginRefused("This account signs in with Google only, which has its own two-step sign-in.")
+    secret = base64.b32encode(secrets.token_bytes(20)).decode()  # 160 bits, as RFC 4226 recommends
+    if not store.start_totp(user.id, _seal(vault, secret), now):
+        raise LoginRefused("Two-step sign-in is already on. Turn it off first to set it up again.")
+    uri = _otpauth(user, secret)
+    return {"secret": secret, "uri": uri, "qr": qr_data_uri(uri)}
+
+
+def enrol_finish(store: Store, vault: Vault, user: User, code: str, client_ip: str, now: float) -> list[str]:
+    """Turn two-step sign-in on with a first code from the app; the recovery codes, shown this once."""
+    attempt = _attempt(store, f"email:{user.email}", _ip_key(client_ip), now)
+    saved = store.totp(user.id)
+    if not saved or saved["confirmed"]:
+        raise LoginRefused("Start setting up two-step sign-in again.")
+    code = _clean_code(code)
+    step = _matching_step(_unseal(vault, saved["secret"]), code, now) if re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", code) else None
+    codes = [f"{secrets.token_hex(3)[:5]}-{secrets.token_hex(3)[:5]}" for _ in range(RECOVERY_CODES)]
+    if step is None or not store.confirm_totp(user.id, step, [_recovery_hash(c) for c in codes]):
+        raise LoginRefused("Wrong code. Check the time on your phone and type the newest code.")
+    store.drop_attempts(attempt)
+    return codes
+
+
+def challenged_user(store: Store, challenge: str, now: float) -> User:
+    """The person setting up two-step sign-in right after their password (MAILFLOW_REQUIRE_2FA)."""
+    return _challenged(store, challenge, "enrol", now)
+
+
+def enrolled_login(store: Store, user: User, now: float) -> tuple[str, User]:
+    """The session at the end of a required set-up, once the first code turned it on."""
+    store.forget_failures(f"email:{user.email}")
+    return _open_session(store, user, now)
+
+
+def turn_off(store: Store, vault: Vault, user: User, proof: str, client_ip: str, now: float) -> None:
+    """Two-step sign-in off, with a code (or a recovery code) or the password; wrong ones count toward the lockout."""
+    if not user.two_step:
+        return
+    email_key, ip_key = f"email:{user.email}", _ip_key(client_ip)
+    if not user.google_only and not re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", _clean_code(proof)) and len(proof) >= MIN_PASSWORD:
+        check_current_password(store, user, proof, client_ip, now)
+    else:
+        attempt = _attempt(store, email_key, ip_key, now)
+        if not _code_ok(store, vault, user, proof, now):
+            raise LoginRefused("Wrong code or password.")
+        store.drop_attempts(attempt)
+    store.clear_totp(user.id)
+
+
+def reset_begin(store: Store, email: str, client_ip: str, now: float) -> tuple[str, User] | None:
+    """A reset link's token for an active account with a password; None for any other address, after
+    the same work and rate limit, so the answer tells nobody whether the address has an account."""
+    email = normal_email(email)
+    _prune(store, now)
+    limits = [(f"reset:{email}", RESETS_PER_ADDRESS), (f"reset-{_ip_key(client_ip)}", RESETS_PER_IP)]
+    if store.try_attempt(limits, now - LOCK_SECONDS, now) is None:
+        raise LoginRefused(TOO_MANY_RESETS)
+    user = store.user_by_email(email)
+    token = secrets.token_urlsafe(32)
+    if not (user and user.active and not user.google_only):
+        return None
+    store.add_reset(_token_hash(token), user.id, now)
+    return token, user
+
+
+def reset_finish(store: Store, token: str, password: str, now: float) -> User:
+    """A new password through a reset link: the link is used up and every session of the person ends.
+    ValueError for a password the rule refuses (the link still works); LoginRefused for a bad link."""
+    check_password_rule(password)
+    user_id = store.take_reset(_token_hash(token), now - RESET_SECONDS) if token else None
+    user = store.user_by_id(user_id) if user_id is not None else None
+    if user is None or not user.active or user.google_only:
+        raise LoginRefused(RESET_EXPIRED)
+    with _hashing():
+        pw_hash = hash_password(password)
+    store.set_password(user.id, pw_hash)
+    return user
 
 
 def _open_session(store: Store, user: User, now: float) -> tuple[str, User]:
@@ -170,7 +403,7 @@ def _prune(store: Store, now: float) -> None:
         return
     store.prune(
         failures_before=now - 24 * 3600, sessions_before=now - MAX_SECONDS, notes_before=now - NOTES_SECONDS,
-        starts_before=now - GOOGLE_START_SECONDS,
+        starts_before=now - GOOGLE_START_SECONDS, resets_before=now - RESET_SECONDS,
     )
 
 

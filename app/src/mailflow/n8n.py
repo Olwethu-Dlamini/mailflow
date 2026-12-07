@@ -8,28 +8,32 @@ fresh copy is read in the background (the page shows it is updating and asks aga
 when there is none, the request waits for n8n. Only one read runs at a time, and the list is read
 once when the app starts. Emails do not change once sorted, only their status, which the app
 itself sets (or n8n's Reply workflow, which the app calls).
+
+The list in memory holds no email text (the body is most of a row): opening an email reads its
+text from n8n once (get_row), and the last BODIES_KEPT opened stay in memory.
 """
 
 import asyncio
 import json
 import logging
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from .config import Settings
-from .queue import with_priority
+from .queue import stamped, with_priority
 
 log = logging.getLogger(__name__)
 
 PAGE = 250  # the n8n API's maximum page size
 DAYS = 30  # the queue shows the last 30 days, like the n8n Inbox page did
-ROW_CAP = 3000  # most rows read for one list; ~4.5 KB each, so ~13 MB at worst
+BODIES_KEPT = 200  # the text of the emails opened last: going back to one asks n8n nothing (≤ 4 MB)
 FUTURE_SKEW = timedelta(days=1)  # a Date header up to a day ahead is a wrong clock; beyond that it is not listed
 # The longest text kept per field from n8n. Senders choose these headers, and only the body is cut by
-# the collectors, so the list (and the row cap above) stays bounded in memory whatever arrives.
+# the collectors, so the list (and the row cap, Settings.row_cap) stays bounded in memory whatever arrives.
 FIELD_LIMITS = {"subject": 500, "from_name": 200, "from_address": 320, "summary": 1000, "next_step": 500, "message_id": 998, "body": 20_000}
 CACHE_SECONDS = 15
 STALE_SECONDS = 6 * 3600
@@ -47,12 +51,13 @@ def _filter(column: str, condition: str, value, *more: tuple[str, str, object]) 
 
 
 def _incoming(row: dict) -> dict:
-    """A row as read from n8n, made safe to keep and show: long texts cut, the priority in today's words."""
+    """A row as read from n8n, made safe to keep and show: long texts cut, the priority in today's
+    words, its time parsed once."""
     for field, limit in FIELD_LIMITS.items():
         value = row.get(field)
         if isinstance(value, str) and len(value) > limit:
             row[field] = value[:limit]
-    return with_priority(row)
+    return stamped(with_priority(row))
 
 
 class Engine:
@@ -70,9 +75,18 @@ class Engine:
         self._now = now
         self._clock = clock
         self._cache: tuple[float, list[dict]] | None = None
+        self._by_id: dict[int, dict] = {}  # the same rows, by id
+        self._version = 0
+        self._bodies: OrderedDict[int, str] = OrderedDict()  # email text by id, oldest opened first
         self._reading: asyncio.Task | None = None
         # Fields changed by the app (status, corrected labels), for a read that began before them.
         self._edits: dict[int, tuple[dict, float]] = {}
+        self.capped = False  # the last read stopped at the row cap: older emails of the 30 days are not listed
+
+    @property
+    def version(self) -> int:
+        """Changes whenever the list in memory does (a new read, or a change the app made)."""
+        return self._version
 
     def _age(self) -> float | None:
         return None if self._cache is None else self._clock() - self._cache[0]
@@ -134,18 +148,25 @@ class Engine:
         # Bounded on both sides: emails dated in the future by their sender would otherwise sort
         # first, never age out, and could fill the row cap ahead of every real email.
         until = (now + FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%SZ")
-        params = {"limit": str(PAGE), "sortBy": "received_at:desc", "filter": _filter("received_at", "gte", since, ("received_at", "lte", until))}
+        params = {"sortBy": "received_at:desc", "filter": _filter("received_at", "gte", since, ("received_at", "lte", until))}
+        cap = self._settings.row_cap
         rows: list[dict] = []
         while True:
+            # Up to one row past the cap, to know whether the cap left any out.
+            params["limit"] = str(min(PAGE, cap + 1 - len(rows)))
             body = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json()
-            rows.extend(_incoming(row) for row in body.get("data", []))
+            for row in body.get("data", []):
+                row.pop("body", None)  # the list never shows it: get_row reads it when the email opens
+                rows.append(_incoming(row))
             cursor = body.get("nextCursor")
-            if not cursor or len(rows) >= ROW_CAP:
+            if not cursor or len(rows) > cap:
                 break
             params["cursor"] = cursor
-        if len(rows) >= ROW_CAP:
-            log.warning("row cap %d reached: older emails in the last %d days are not listed", ROW_CAP, DAYS)
-            rows = rows[:ROW_CAP]
+        capped = len(rows) > cap
+        if capped:
+            if not self.capped:  # once, not on every read
+                log.warning("row cap %d reached: older emails in the last %d days are not listed (MAILFLOW_ROW_CAP)", cap, DAYS)
+            rows = rows[:cap]
         # A change made while this read was under way may be missing from what n8n sent.
         for row in rows:
             edit = self._edits.get(row.get("id"))
@@ -153,32 +174,54 @@ class Engine:
                 row.update(edit[0])
         self._edits = {k: v for k, v in self._edits.items() if v[1] >= started}
         self._cache = (self._clock(), rows)
+        self._by_id = {row.get("id"): row for row in reversed(rows)}
+        self._version += 1
+        self.capped = capped
         return rows
 
-    def cached_row(self, row_id: int) -> dict | None:
-        """The row from the list in memory, if there is a usable list and the row is in it."""
+    def cached_row(self, row_id: int, body: bool = False) -> dict | None:
+        """The row from the list in memory, if there is a usable list and the row is in it; with
+        `body`, only when its text is in memory too (then a copy that carries it)."""
         if not self.ready:
             return None
-        return next((row for row in self._cache[1] if row.get("id") == row_id), None)
+        row = self._by_id.get(row_id)
+        if row is None or not body:
+            return row
+        text = self._bodies.get(row_id)
+        if text is None:
+            return None
+        self._bodies.move_to_end(row_id)
+        return {**row, "body": text}
 
     def _changed(self, row_id: int, data: dict) -> None:
         # The change is already in n8n; the row in memory follows, so the list need not be read
         # again, and a read already under way gets it applied too (see _read).
-        for row in self._cache[1] if self._cache else []:
-            if row.get("id") == row_id:
-                row.update(data)
+        row = self._by_id.get(row_id)
+        if row is not None:
+            row.update(data)
+            self._version += 1
         earlier = self._edits.get(row_id, ({}, 0.0))[0]
         self._edits[row_id] = ({**earlier, **data}, self._clock())
 
-    async def get_row(self, row_id: int) -> dict | None:
-        """One row: from the cached list when it is there (it holds the whole row), else from n8n."""
-        cached = self.cached_row(row_id)
+    async def get_row(self, row_id: int, body: bool = False) -> dict | None:
+        """One row: from the list in memory when it is there, else from n8n. With `body`, also its
+        text, which the list does not hold: read from n8n the first time, then kept (BODIES_KEPT)."""
+        cached = self.cached_row(row_id, body)
         if cached is not None:
             return cached
         params = {"limit": "1", "filter": _filter("id", "eq", row_id)}
-        body = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json()
-        data = body.get("data", [])
-        return _incoming(data[0]) if data else None
+        data = (await self._call("GET", self._rows_url, params=params, headers=self._headers)).json().get("data", [])
+        if not data:
+            return None
+        row = _incoming(data[0])
+        text = row.get("body")
+        self._bodies[row_id] = text if isinstance(text, str) else ""
+        self._bodies.move_to_end(row_id)
+        if len(self._bodies) > BODIES_KEPT:
+            self._bodies.popitem(last=False)
+        # The list's copy, when there is one, is what the page shows (with the app's own changes).
+        listed = self.cached_row(row_id)
+        return {**row, **listed} if listed is not None else row
 
     async def set_status(self, row_id: int, to: str) -> None:
         if to not in STATUSES:

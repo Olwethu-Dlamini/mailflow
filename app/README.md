@@ -119,7 +119,11 @@ workflow is changed, the app saves a copy of it (`n8n_backups`, the last 50).
   keep theirs, and those labels stay in the queue's filters. A copy that never saved labels sorts
   with the Hackathon set Process email ships with.
 - **Alerts.** The Telegram chat and bot for High-priority emails and errors (the Telegram nodes in
-  Process email and Errors). A new bot token sends a test message first.
+  Process email and Errors). A new bot token sends a test message first. Saving them also publishes **MailFlow · Notify**, the app's own way to the same chat: it tells of a
+  mailbox connected by signing in that is quieter than expected (once per quiet spell), of a Microsoft
+  client secret that ends within 30 days or has ended (once a day), and of a new contact request
+  (the visitor's name and email address). These are checked each watchdog round, so
+  `MAILFLOW_WATCHDOG_MINUTES=0` stops the first two.
 - **Team.** Who can sign in: name, email, role (**Staff** work the queue; **Admin** also Settings
   and the team), and how they sign in (password, Google). **Add person** with a first password
   (12+ characters; with Google sign-in on it may be left empty), **Reset password** (also removes a
@@ -181,13 +185,21 @@ reports, before and after: [docs/lighthouse](../docs/lighthouse/README.md).
 - 5 failed logins on one email lock it for 15 minutes; 20 from one address (an IPv6 /64 counts as
   one) block that address. Each attempt is counted before its password is checked, so attempts sent
   at the same moment cannot get past the limit, and at most 2 passwords are checked at a time (each
-  check needs 16 MiB; the container has 128 MB): beyond that the answer is "try again in a moment".
+  check needs 16 MiB; the container has 256 MB): beyond that the answer is "try again in a moment".
   Behind srv1 the visitor's address comes from Cloudflare's `Cf-Connecting-IP`, believed only on
   requests from `TRUSTED_PROXY`; srv1's Caddy site accepts only the local Cloudflare tunnel, so
   nobody can reach it around Cloudflare and choose that address.
 - Sessions: HttpOnly, Secure, SameSite=Strict cookie named `__Host-mf_session` (bound to this exact
   host); signing in again ends the browser's previous session; sessions end after 12 h idle, 7 days,
   logout, a password change or when the user is disabled.
+- Two-step sign-in (TOTP: any authenticator app) from the account menu, with 10 single-use recovery
+  codes; wrong codes count toward the same lockout, and each code works once. `MAILFLOW_REQUIRE_2FA`
+  makes it required for admins or everyone. Google sign-in asks for no code (Google has its own).
+- "Forgot password?" appears only once an admin picks a mailbox with SMTP under Settings → Team →
+  "Send account emails from": a single-use link, valid 30 minutes, the same answer for any address,
+  3 requests per address and 10 per client in 15 minutes; using it ends every session of that person.
+- An admin deletes an account in Settings → Team (typing the name) or with `mailflow user delete
+  EMAIL`; never their own, never the last active admin. Their activity stays as "Former team member".
 - Every change must carry `X-MailFlow: 1` and come from `SITE_ORIGIN`; strict Content Security
   Policy, no inline script. Email text is always shown as text. Sender-chosen headers are cut to a
   sane length (subject 500, name 200 characters…) and emails dated in the future are kept out of
@@ -252,7 +264,7 @@ same as itself.
 
 The port is published on ai's LAN address only (`10.0.0.31:3100`, change with `MAILFLOW_BIND` and
 `MAILFLOW_PORT`), so the app is reached through srv1 and Cloudflare, not around them. The container
-runs read-only, without Linux capabilities, as a non-root user, in 128 MB.
+runs read-only, without Linux capabilities, as a non-root user, in 256 MB.
 
 Run with nothing extra set, the script does what it always did for the owner's copy. Its settings,
 given on the command line (`sudo MAILFLOW_DIR=/srv/mailflow bash ai-deploy.sh`):
@@ -292,7 +304,8 @@ If the new version misbehaves, `sudo bash /opt/mailflow/app/deploy/deploy-all.sh
 the version and the data from just before the last deploy (anything done in MailFlow since then is
 lost; the emails live in n8n and are not touched). `MAILFLOW_PROXY=none` skips the srv1 question.
 
-Accounts from the server: `sudo docker compose exec mailflow mailflow user list|reset|disable|enable --email …`.
+Accounts from the server: `sudo docker compose exec mailflow mailflow user list|reset|disable|enable --email …`;
+delete one (it asks you to type the address): `sudo docker compose exec -it mailflow mailflow user delete EMAIL`.
 
 ## Publish through srv1
 
@@ -404,11 +417,16 @@ next to an n8n that already runs (as on `ai`):
    | `MAILFLOW_HOSTED_PRICE` | no | Only where hosting is sold: the price per person per month (`'$15'`); with `MAILFLOW_CONTACT`, the welcome page offers self-hosting and hosting |
    | `MAILFLOW_CDN` | no | The network service pages pass through, named on `/privacy` (this compose file sets `Cloudflare`; empty elsewhere: not named) |
    | `MAILFLOW_WATCHDOG_MINUTES` | no | How often the app looks for mailbox collectors n8n says are on but that stopped, and switches them off and on (default `5`; `0`: never) |
+   | `MAILFLOW_REQUIRE_2FA` | no | Who must use two-step sign-in when signing in with a password: `off` (default), `admins` or `all`; those without it set it up right after their password. Google sign-in is not asked |
+   | `MAILFLOW_ROW_CAP` | no | The most emails of the last 30 days the queue lists, newest first (default `3000`; each costs ~1–2 KB of the app's memory); past it the status check warns |
+   | `MAILFLOW_IMAGE` | no | Run this released image (`ghcr.io/olwethu-dlamini/mailflow:1.2.1`) instead of building the app on the host |
+   | `MAILFLOW_BACKUP_COPY` | no | Where `backup.sh` copies the backups with rsync (`backup@other-host:mailflow/`); empty: kept on this host only |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | "Continue with Google", and "Connect Google" for Gmail mailboxes ([docs/MAILBOX-SIGN-IN.md](../docs/MAILBOX-SIGN-IN.md)): both or neither |
    | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | no | "Connect Microsoft 365" for Microsoft 365 / outlook.com mailboxes: both or neither |
    | `MICROSOFT_TENANT` | no | `common` (default: organisations and personal accounts), `organizations`, or one organisation's tenant id |
+   | `MICROSOFT_CLIENT_SECRET_EXPIRES` | no | The day the Microsoft client secret ends (`2027-06-30`): the status check warns from 30 days before, and shows an error after |
    | `MAILFLOW_SECRET_KEY` | no | Made by the deploy script on the first deploy; keep it |
 
 3. **Deploy.** Run [`deploy/ai-deploy.sh`](deploy/ai-deploy.sh) with `sudo` from your own account

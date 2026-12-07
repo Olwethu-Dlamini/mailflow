@@ -52,30 +52,43 @@ async def test_recent_rows_follows_the_cursor_and_filters_30_days_up_to_tomorrow
     }
 
 
-async def test_sender_controlled_fields_are_cut_when_the_list_is_read():
-    def handler(request):
-        return httpx.Response(200, json={"data": [
-            {"id": 1, "subject": "S" * 100_000, "from_name": "N" * 5000, "summary": "y" * 9000, "body": "b" * 50_000},
-            {"id": 2, "subject": "Normal subject", "from_name": "Ann"},
-        ], "nextCursor": None})
-
-    big, normal = await engine(handler).recent_rows()
-    assert (len(big["subject"]), len(big["from_name"]), len(big["summary"]), len(big["body"])) == (500, 200, 1000, 20_000)
+async def test_sender_controlled_fields_are_cut_and_the_body_is_not_kept_in_the_list():
+    big_row = {"id": 1, "subject": "S" * 100_000, "from_name": "N" * 5000, "summary": "y" * 9000, "body": "b" * 50_000}
+    handler, _ = counting([big_row, {"id": 2, "subject": "Normal subject", "from_name": "Ann"}])
+    e = engine(handler)
+    big, normal = await e.recent_rows()
+    assert (len(big["subject"]), len(big["from_name"]), len(big["summary"])) == (500, 200, 1000)
     assert big["subject"] == "S" * 500
+    assert "body" not in big  # the text is most of a row: read when the email opens
     assert (normal["subject"], normal["from_name"]) == ("Normal subject", "Ann")
+    assert len((await e.get_row(1, body=True))["body"]) == 20_000
 
 
-async def test_recent_rows_stops_at_the_cap():
-    calls = 0
+async def test_recent_rows_stops_at_the_cap_and_says_so_only_when_rows_were_left_out(caplog):
+    def table(total):
+        limits = []
 
-    def handler(request):
-        nonlocal calls
-        calls += 1
-        return httpx.Response(200, json={"data": [{"id": i} for i in range(250)], "nextCursor": "more"})
+        def handler(request):
+            limit, start = int(request.url.params["limit"]), int(request.url.params.get("cursor", "0"))
+            limits.append(limit)
+            end = min(start + limit, total)
+            return httpx.Response(200, json={"data": [{"id": i} for i in range(start, end)], "nextCursor": str(end) if end < total else None})
 
-    rows = await engine(handler).recent_rows()
-    assert len(rows) == 3000
-    assert calls == 12
+        return handler, limits
+
+    handler, limits = table(5000)
+    e = engine(handler)
+    assert len(await e.recent_rows()) == 3000
+    assert limits == [250] * 12 + [1]  # one row past the cap, to know that some were left out
+    assert e.capped
+    assert "row cap 3000 reached" in caplog.text
+
+    caplog.clear()
+    handler, limits = table(3000)  # exactly the cap: nothing left out
+    e = engine(handler)
+    assert len(await e.recent_rows()) == 3000
+    assert not e.capped
+    assert "row cap" not in caplog.text
 
 
 def counting(rows):
@@ -181,18 +194,21 @@ async def test_changes_made_during_a_background_read_are_not_lost():
     assert patches == [{"status": "done"}, {"priority": "High", "sorted_by": "person"}]
 
 
-async def test_an_email_in_the_cached_list_opens_without_asking_n8n():
+async def test_an_email_in_the_cached_list_opens_without_asking_n8n_and_its_text_is_read_once():
     clock = [0.0]
     handler, calls = counting([{"id": 1, "body": "hello"}, {"id": 2, "body": "world"}])
     e = engine(handler, clock=lambda: clock[0])
     await e.recent_rows()
-    assert (await e.get_row(2))["body"] == "world"
+    assert (await e.get_row(2))["id"] == 2
     assert calls["one"] == 0
-    assert await e.get_row(99) is None  # not in the list: n8n is asked
+    assert (await e.get_row(2, body=True))["body"] == "world"  # the text: asked for once
+    assert (await e.get_row(2, body=True))["body"] == "world"  # then kept
     assert calls["one"] == 1
-    clock[0] = 6 * 3600 + 1.0  # a list older than six hours is not trusted for one email
-    assert (await e.get_row(1))["body"] == "hello"
+    assert await e.get_row(99) is None  # not in the list: n8n is asked
     assert calls["one"] == 2
+    clock[0] = 6 * 3600 + 1.0  # a list older than six hours is not trusted for one email
+    assert (await e.get_row(1, body=True))["body"] == "hello"
+    assert calls["one"] == 3
 
 
 async def test_a_status_change_or_a_sent_reply_updates_the_cached_list_in_place():

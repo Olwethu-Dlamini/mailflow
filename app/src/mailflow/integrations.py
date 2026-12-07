@@ -234,6 +234,19 @@ class N8nAdmin:
         except ValueError as error:
             raise IntegrationError("n8n answered something unexpected.", 502) from error
 
+    async def post_webhook(self, url: str, secret: str, body: dict) -> None:
+        """Post to a webhook of the app's own (with its secret, X-MailFlow-Secret); IntegrationError
+        unless the workflow answered {"result": "sent"} (n8n answers 404 when none listens there)."""
+        try:
+            response = await self._client.post(url, json=body, headers={"X-MailFlow-Secret": secret})
+            result = response.json().get("result") if response.status_code == 200 else None
+        except httpx.HTTPError as error:
+            raise IntegrationError(f"n8n could not be reached ({error.__class__.__name__}).", 502) from error
+        except (ValueError, AttributeError):
+            result = None
+        if result != "sent":
+            raise IntegrationError(f"n8n answered {response.status_code} for the webhook.", 502)
+
     async def _all(self, path: str) -> list[dict]:
         items, cursor = [], None
         while True:
@@ -815,6 +828,34 @@ def with_alerts(workflow: dict, chat_id: str, credential: dict) -> dict:
             node["credentials"] = {"telegramApi": {"id": credential["id"], "name": credential["name"]}}
             node.pop("disabled", None)
     return changed
+
+
+def alerts_target(workflows: list[dict]) -> tuple[str, dict] | None:
+    """(chat id, Telegram credential {id, name}) the alerts are sent to, from the first Telegram node that
+    is on and set; None while alerts are not set up (a fresh install's nodes are off, with a placeholder chat)."""
+    for workflow in workflows:
+        for node in workflow.get("nodes", []):
+            credential = (node.get("credentials") or {}).get("telegramApi") or {}
+            chat_id = str(node.get("parameters", {}).get("chatId", ""))
+            if node.get("type") == TELEGRAM and not node.get("disabled") and credential.get("id") and CHAT_ID.fullmatch(chat_id):
+                return chat_id, {"id": credential["id"], "name": credential.get("name", "")}
+    return None
+
+
+def notify_workflow(name: str, path: str, chat_id: str, credential: dict, secret: dict, errors_id: str) -> dict:
+    """MailFlow · Notify (notify.py): the app posts {text} with its secret; the text goes to the alerts' chat."""
+    nodes = [
+        _node("Notify webhook", WEBHOOK, 2, [0, 0], {
+            "httpMethod": "POST", "path": path, "authentication": "headerAuth", "responseMode": "responseNode", "options": {},
+        }, webhookId=str(uuid.uuid4()), credentials={"httpHeaderAuth": {"id": secret["id"], "name": secret["name"]}}),
+        _node("Telegram notice", TELEGRAM, 1.2, [220, 0], {
+            "chatId": chat_id, "text": "={{ String($json.body.text || '').slice(0, 4000) }}", "additionalFields": {"appendAttribution": False},
+        }, webhookId=str(uuid.uuid4()), credentials={"telegramApi": {"id": credential["id"], "name": credential["name"]}}),
+        _respond("Respond sent", "sent", [440, 0]),
+    ]
+    settings = {"executionOrder": "v1", **({"errorWorkflow": errors_id} if errors_id else {})}
+    connections = {"Notify webhook": _link("Telegram notice"), "Telegram notice": _link("Respond sent")}
+    return {"name": name, "settings": settings, "nodes": nodes, "connections": connections}
 
 
 TELEGRAM_API = "https://api.telegram.org"

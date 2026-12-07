@@ -99,6 +99,7 @@ flowchart LR
 | `web.py` | The FastAPI app: the pages (`/` welcome or queue, `/login`), the JSON API the page uses (`/api/login`, `/api/inbox`, `/api/emails/{id}/…`, `/api/users`), Google sign-in routes, and the `guard` middleware every request passes | uvicorn (`mailflow.web:main_app`) |
 | `integrations_api.py` | The admin routes under `/api/integrations/…`: mailboxes, SMTP replies, the AI model and its catalogue, Telegram alerts, the status check | `web.py` (`add_routes`) |
 | `integrations.py` | Talks to n8n's public API as an admin (`N8nAdmin`: workflows, credentials); builds a collector; swaps the AI model node; the **`PROVIDERS` table** of the nine AI providers; the OpenRouter model catalogue; Telegram checks | `integrations_api.py`, `web.py` |
+| `notify.py` | The app's own Telegram notices through MailFlow · Notify (the bot token stays in n8n): quiet signed-in mailboxes once per quiet spell, the Microsoft client secret once a day, new contact requests; the quiet and secret rules the status check uses too | `watchdog.py` (each round), `contact.py`, `integrations_api.py` |
 | `n8n.py` | The `Engine`: reads and changes rows of the `MailFlow emails` table through n8n's API, keeps the 30-day list in memory, calls the Reply webhook | `web.py`, `integrations_api.py` (status check) |
 | `queue.py` | The work queue's rules: views, filters, order, the late rule, the topic and sender lists, and `with_priority` (old P1–P3 rows read as High–Low) | `web.py`, `n8n.py` |
 | `auth.py` | Password hashing, sign-in with lockout, sessions, matching a Google identity to an account | `web.py`, `cli.py` |
@@ -130,6 +131,7 @@ appended (`?v=…`), so browsers keep them for a year and a deploy changes the a
 | `MailFlow · From <mailbox> (IMAP)` (collectors) | New mail in that mailbox (Email Trigger, IMAP) | Shapes the email into the common shape (§2.2), runs Process email |
 | `MailFlow · Process email` | Called by a collector | Duplicates out, rules, AI, save, High alert (§2.3) |
 | `MailFlow · Reply` | `POST /webhook/mailflow/reply` with `X-MailFlow-Secret` | Finds the email in Gmail by its Message-ID, replies in the thread, sets the row to `waiting` |
+| `MailFlow · Notify` | `POST /webhook/mailflow/notify` with `X-MailFlow-Secret`; made by the app when the alerts are saved (or on the watchdog's next round) | Sends the app's text to the alerts' Telegram chat: a quiet signed-in mailbox, the Microsoft client secret ending, a new contact request (`notify.py`) |
 | `MailFlow · Errors` | Any MailFlow workflow failing (n8n Error Trigger) | Telegram message with the workflow, step, error and a link |
 | `MailFlow · Cleanup` | Every night at 02:00 | Deletes rows whose `received_at` is more than 90 days ago |
 
@@ -193,7 +195,7 @@ Partly. What is split cleanly, and what is not yet:
 - **Accounts are made by an admin**, on the Team section of Settings or with `mailflow user add` on
   the server. There is no self sign-up, and Google sign-in never creates an account.
 - **Passwords** are at least 12 characters and stored as salted scrypt hashes (`auth.py`). At most
-  2 are checked at a time (each needs 16 MiB; the container has 128 MB). An unknown email and a wrong
+  2 are checked at a time (each needs 16 MiB; the container has 256 MB). An unknown email and a wrong
   password get the same answer and take about as long.
 - **Lockout.** 5 failed sign-ins for one email lock it for 15 minutes; 20 from one address (an IPv6
   /64 counts as one) block that address for 15 minutes. Each attempt is counted before its password
@@ -209,7 +211,28 @@ Partly. What is split cleanly, and what is not yet:
   cookie (SameSite=Lax, path `/auth/google`). The ID token comes straight from Google's token
   endpoint; the app checks issuer, audience, expiry, nonce and a verified email. The first time, the
   account is found by email, but only for Gmail or a Google Workspace domain Google names; after
-  that, by Google's account id (`sub`). An admin's password reset removes the link.
+  that, by Google's account id (`sub`). An admin's password reset removes the link. Google sign-in
+  asks for no MailFlow code: Google has its own two-step verification, which the team should turn on.
+- **Two-step sign-in** (TOTP, RFC 6238: SHA-1, 6 digits, 30-second steps, one step of clock drift
+  either side). Anyone with a password sets it up from the account menu: the server draws the QR
+  code as an SVG (`segno`; the page asks no other site), shows the key, and turns it on with a first
+  code; 10 single-use recovery codes are shown once and kept only as SHA-256. With it on, a right
+  password opens no session: the page gets a challenge signed by the app (5 minutes, bound to the
+  password hash, so a password change ends it), and the code comes next. Wrong codes count toward
+  the same lockouts as wrong passwords, and the right password does not clear earlier failures until
+  the code is right too. Each code's time step works once (the last used step is stored), so a code
+  seen over a shoulder cannot be replayed. The secret is sealed with `MAILFLOW_SECRET_KEY` when the
+  server has one. Turning it off takes a code, a recovery code or the password; an admin can reset it
+  for someone (Settings → Team → Reset two-step). `MAILFLOW_REQUIRE_2FA` (`off` by default, `admins`,
+  `all`): people it covers who have none set it up right after their password, before any session;
+  sessions opened before the setting changed run on until they end.
+- **Forgot password?** shows on the sign-in page only when an admin picked a mailbox with SMTP
+  replies under Settings → Team → "Send account emails from". It sends a link (`/reset#token`; the
+  token sits after `#`, so it reaches no server log) that works once, for 30 minutes, and stops
+  working when a newer link is sent or the password changes. The answer is the same whether or not
+  the address has an account, and the email leaves after the answer, so its timing tells nothing.
+  3 requests per address and 10 per client address in 15 minutes. Disabled and Google-only accounts
+  get no link. Setting the new password ends every session of that person; two-step sign-in stays.
 - Plain `http://` through Cloudflare is redirected to `https://` (308), since the cookie is
   https-only.
 
@@ -224,7 +247,9 @@ Partly. What is split cleanly, and what is not yet:
 | Give any email to anyone, or take one off someone | no | yes |
 | Change their own password | yes | yes |
 | Settings: mailboxes, AI model, alerts, health check | no | yes |
-| Team: add people, reset passwords, disable or enable, choose who sees which mailbox | no | yes (not their own account) |
+| Turn two-step sign-in on or off for themselves | yes | yes |
+| Team: add people, reset passwords, disable or enable, reset two-step sign-in, delete, choose who sees which mailbox | no | yes (not their own account) |
+| Delete an account (also `mailflow user delete EMAIL`; never the last active admin) | no | yes |
 | See every mailbox's email | unless an admin narrowed them | always |
 
 The rule is checked on the server (`admin_user` in `web.py`; the take/give rule in `assign`). The
@@ -427,7 +452,8 @@ saved in the app (`n8n_backups`, the last 50).
   model node under *Sort with AI* in Process email. With a cloud provider, each email's sender,
   subject and first 4,000 characters go to that provider; the page says so.
 - **Alerts.** The Telegram chat id and bot; a new bot token sends a test message first. Saved into
-  the Telegram nodes of Process email and Errors.
+  the Telegram nodes of Process email and Errors, and in MailFlow · Notify (made then if missing),
+  which the app posts its own notices to.
 - **Team.** The people, their role (Staff or Admin) and how they sign in (password, Google); add a
   person, reset a password, disable or enable, and which mailboxes a staff member sees (all, or the
   ones ticked; see "Who sees which mailbox"). An admin cannot disable themselves.
@@ -473,7 +499,7 @@ The `guard` middleware in `web.py`, on every request:
 - **Email text is shown as text** (`textContent`), never as HTML. The boot data in the page is JSON
   with `<` escaped.
 - **The container** runs read-only, as a non-root user, with all Linux capabilities dropped,
-  `no-new-privileges`, 128 MB, half a CPU and 128 processes. Its port is published on `ai`'s LAN
+  `no-new-privileges`, 256 MB, half a CPU and 128 processes. Its port is published on `ai`'s LAN
   address only; srv1's Caddy site accepts only the local Cloudflare tunnel.
 - The Reply webhook needs `X-MailFlow-Secret`, and the app sends only a well-formed Message-ID.
 

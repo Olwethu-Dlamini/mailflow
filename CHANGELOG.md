@@ -4,6 +4,37 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Faster queue for busy teams**: lists come 100 emails at a time (Show more, or scroll; J moves on
+  past the last one loaded), search covers every email of the view, and answers are compressed.
+  Opening an email reads its text then; the list in memory no longer holds email texts. With 3,000
+  emails and 20 people, 95% of list loads take under 0.4 s (was 3.4 s). `MAILFLOW_ROW_CAP` (default
+  3000) sets how many emails of the last 30 days are listed; the status check says when older ones
+  are left out. The app's memory limit is now 256 MB.
+- **Two-step sign-in** with an authenticator app and 10 recovery codes, from the account menu;
+  admins can reset it for someone. `MAILFLOW_REQUIRE_2FA=admins|all` makes it required.
+- **Delete an account** (Settings → Team, typing the name; or `mailflow user delete EMAIL`). Emails
+  it held go back to the queue; its past activity shows as "Former team member".
+- **Forgot password?** by email, once an admin picks a sending mailbox in Settings → Team.
+- Each mailbox has "expect an email at least every N hours" (Settings → Mailboxes, default 72). A
+  signed-in Gmail or Microsoft 365 mailbox that stays quiet longer says the sign-in may have ended.
+- `MICROSOFT_CLIENT_SECRET_EXPIRES`: the status check warns 30 days before the Microsoft client
+  secret ends and shows an error after.
+- **Contact form** on the welcome page's "Get MailFlow" part (only where hosting is offered). Admins
+  read requests in Settings → Requests and mark them handled; they are kept 180 days.
+- **Telegram notices from the app** through the new n8n workflow MailFlow · Notify, when Telegram
+  alerts are set up: a signed-in mailbox quieter than expected (once per quiet spell), the Microsoft
+  client secret ending soon or ended (once a day), and new contact requests (name, email address,
+  team size).
+- **Backups off the server**: self-hosters back up any time or nightly with `install/backup.sh`,
+  optionally copying to another server; the owner's nightly backup copies itself with
+  `MAILFLOW_BACKUP_COPY`.
+- **Outside uptime check** (`tools/uptime/check.sh`, scheduled on GitHub with `UPTIME_URLS`): warns
+  when a site is down or its certificate ends within 14 days.
+- Hosting: `tools/hosting/billing.sh` lists people per customer and the month's amount.
+- The owner's copy can run the released image (`MAILFLOW_IMAGE`) instead of building on the server.
+- Checks: Ruff, pip-audit, shellcheck and CodeQL on every change, Dependabot weekly; release images
+  are scanned with Trivy and come with an SBOM and build provenance.
+
 ## 1.2.1 - 2026-12-03
 
 - A one-page overview of how MailFlow works: [docs/system-design.html](docs/system-design.html).

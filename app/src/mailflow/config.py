@@ -1,5 +1,6 @@
 """Settings, read once from the environment (on the server: /opt/mailflow/.env)."""
 
+import datetime
 import os
 import re
 import zoneinfo
@@ -31,6 +32,9 @@ class Settings:
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
     microsoft_tenant: str = "common"
+    # The day the Microsoft client secret ends (Entra → Certificates & secrets → Expires): the status
+    # check warns from 30 days before. None: not known, no warning. (Google's client secrets do not end.)
+    microsoft_client_secret_expires: datetime.date | None = None
     # The zone every date and time on the page is shown in (IANA name, e.g. Europe/London)
     time_zone: str = "Africa/Mbabane"
     # Who runs this copy and whom to ask, named on the public privacy page (/privacy)
@@ -44,6 +48,12 @@ class Settings:
     # How often (minutes) the app looks for mailbox collectors n8n says are on but that stopped
     # collecting, and restarts them (watchdog.py). 0: never.
     watchdog_minutes: int = 5
+    # Who must use two-step sign-in (auth.py) when signing in with a password: off, admins or all.
+    # Those without it set it up right after their password, before anything else.
+    require_2fa: str = "off"
+    # The most emails of the last 30 days the queue lists (newest first). Each costs ~1–2 KB of memory
+    # in the app; past the cap, older ones are left out and the status check says so.
+    row_cap: int = 3000
 
 
 def _need(name: str) -> str:
@@ -73,6 +83,19 @@ def _microsoft() -> tuple[str, str, str]:
     return client_id, secret, tenant
 
 
+def _microsoft_expires() -> datetime.date | None:
+    raw = os.environ.get("MICROSOFT_CLIENT_SECRET_EXPIRES", "").strip()
+    if not raw:
+        return None
+    # Only YYYY-MM-DD: fromisoformat would also take 20270630 or 2027-W26-3.
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            return datetime.date.fromisoformat(raw)
+    except ValueError:
+        pass
+    raise SystemExit(f"MICROSOFT_CLIENT_SECRET_EXPIRES={raw!r} is not a day like 2027-06-30")
+
+
 def _secret_key() -> str:
     key = os.environ.get("MAILFLOW_SECRET_KEY", "").strip()
     if key and not valid_key(key):
@@ -93,6 +116,20 @@ def _watchdog_minutes() -> int:
     raw = os.environ.get("MAILFLOW_WATCHDOG_MINUTES", "").strip() or "5"
     if not raw.isdecimal() or int(raw) > 1440:
         raise SystemExit(f"MAILFLOW_WATCHDOG_MINUTES={raw!r} is not a number of minutes from 0 (off) to 1440")
+    return int(raw)
+
+
+def _require_2fa() -> str:
+    value = os.environ.get("MAILFLOW_REQUIRE_2FA", "").strip().lower() or "off"
+    if value not in ("off", "admins", "all"):
+        raise SystemExit(f"MAILFLOW_REQUIRE_2FA={value!r} is not off, admins or all")
+    return value
+
+
+def _row_cap() -> int:
+    raw = os.environ.get("MAILFLOW_ROW_CAP", "").strip() or "3000"
+    if not raw.isdecimal() or not 1 <= int(raw) <= 1_000_000:
+        raise SystemExit(f"MAILFLOW_ROW_CAP={raw!r} is not a number of emails from 1 to 1000000")
     return int(raw)
 
 
@@ -117,6 +154,7 @@ def from_env() -> Settings:
         microsoft_client_id=microsoft_client_id,
         microsoft_client_secret=microsoft_client_secret,
         microsoft_tenant=microsoft_tenant,
+        microsoft_client_secret_expires=_microsoft_expires(),
         secret_key=_secret_key(),
         time_zone=_time_zone(),
         operator_name=os.environ.get("MAILFLOW_OPERATOR", "").strip(),
@@ -124,4 +162,6 @@ def from_env() -> Settings:
         hosted_price=os.environ.get("MAILFLOW_HOSTED_PRICE", "").strip(),
         cdn=os.environ.get("MAILFLOW_CDN", "").strip(),
         watchdog_minutes=_watchdog_minutes(),
+        require_2fa=_require_2fa(),
+        row_cap=_row_cap(),
     )

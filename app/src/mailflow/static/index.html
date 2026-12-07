@@ -37,6 +37,7 @@
     <div id="user-menu" class="menu" role="menu" hidden>
       <button id="open-settings" type="button" role="menuitem" data-icon="settings" hidden>Settings</button>
       <button id="open-password" type="button" role="menuitem" data-icon="key">Change password</button>
+      <button id="open-two-step" type="button" role="menuitem" data-icon="shield">Two-step sign-in</button>
       <button id="open-shortcuts" type="button" role="menuitem" data-icon="keyboard">Keyboard shortcuts <kbd>?</kbd></button>
       <button id="open-guide" type="button" role="menuitem" data-icon="info">How MailFlow works</button>
       <hr>
@@ -115,6 +116,23 @@
     <p class="error" role="alert" hidden></p>
     <div class="row-buttons">
       <button type="submit" class="btn primary">Set password</button>
+      <button type="button" class="btn" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Filled by app.js: set up (QR code, key, first code, recovery codes) or turn off -->
+<dialog id="two-step-dialog" class="narrow" aria-labelledby="two-step-title"></dialog>
+
+<dialog id="delete-dialog" class="narrow">
+  <form id="delete-form" method="dialog">
+    <h2>Delete account</h2>
+    <p class="muted" id="delete-who"></p>
+    <p class="small">Their sign-in, sessions, two-step sign-in and mailbox access go for good. Emails they hold go back to the queue; what they did stays in each email's activity, as "Former team member". To stop them signing in for now, Disable them instead.</p>
+    <label>Type their name to confirm <input name="name" autocomplete="off" required></label>
+    <p class="error" role="alert" hidden></p>
+    <div class="row-buttons">
+      <button type="submit" class="btn danger" disabled>Delete for good</button>
       <button type="button" class="btn" data-close>Cancel</button>
     </div>
   </form>

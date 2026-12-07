@@ -1,12 +1,15 @@
 "use strict";
 // Settings (admins): one page for everything MailFlow is connected to. A health line on top, then
 // Mailboxes (add one in a minute; sign-in and replies), the AI model that sorts the mail (a provider,
-// a key, a model from a searchable list), Alerts, and the Team.
+// a key, a model from a searchable list), Alerts, the Team, and Requests sent with the welcome page's
+// contact form (only on a copy that sells hosting).
 // Uses app.js's helpers (el, api, icon, toast, openDialog, showTime, fullTime, avatar, colourOf, me,
 // googleSignIn). Passwords and keys are sent once and never come back from the server.
 // Address: #settings/<section>, so a reload or Back keeps the place.
 
-const SECTIONS = [["mailboxes", "Mailboxes", "mail"], ["ai", "AI model", "cpu"], ["labels", "Labels", "tag"], ["alerts", "Alerts", "bell"], ["team", "Team", "users"]];
+const SECTIONS = [["mailboxes", "Mailboxes", "mail"], ["ai", "AI model", "cpu"], ["labels", "Labels", "tag"], ["alerts", "Alerts", "bell"], ["team", "Team", "users"], ["requests", "Requests", "inbox"]];
+const EXPECT_HOURS = [6, 12, 24, 48, 72, 168]; // "expect an email at least every …" choices on a mailbox
+const NO_HEALTH = ["team", "requests"]; // sections without the health line
 const MAILBOX_PRESETS = {
   gmail: {
     label: "Gmail or Google Workspace", short: "Gmail", imap: ["imap.gmail.com", 993], smtp: ["smtp.gmail.com", 465, "ssl"],
@@ -30,6 +33,7 @@ const CHECK_STATES = { ok: ["check", "Working"], warn: ["warning", "Needs a look
 const KIND_TAG = { local: "Private", router: "Hundreds of models", cloud: "Cloud" };
 
 let settings = null; // the last overview from the server (/api/integrations)
+let contactRequests = null; // {offered, requests} from the welcome page's contact form, or null when unknown
 let section = "mailboxes";
 let panel = null; // the open form on Mailboxes: {kind: "add" | "signin" | "replies", label?, preset?}
 let health = null; // the last status check ({checks, at}), or null when it should run again
@@ -140,8 +144,13 @@ async function showSettings() {
 }
 
 async function loadSettings() {
-  settings = await api("/api/integrations");
+  [settings, contactRequests] = await Promise.all([api("/api/integrations"), api("/api/contact/requests").catch(() => null)]);
   health = null; // something may have changed: check again
+}
+
+// Requests shows only on a copy whose welcome page takes them (or that still keeps some).
+function shownSections() {
+  return SECTIONS.filter(([key]) => key !== "requests" || contactRequests?.offered || contactRequests?.requests.length);
 }
 
 function settingsFrame(content) {
@@ -150,7 +159,7 @@ function settingsFrame(content) {
       el("button", { type: "button", class: "btn ghost", onclick: closeSettings }, icon("arrowLeft"), "Inbox"),
       el("h1", { text: "Settings" })),
     el("div", { class: "set-body" },
-      el("nav", { class: "set-nav", "aria-label": "Settings" }, SECTIONS.map(([key, text, iconName]) => el("button", {
+      el("nav", { class: "set-nav", "aria-label": "Settings" }, shownSections().map(([key, text, iconName]) => el("button", {
         type: "button", class: key === section ? "set-nav-item active" : "set-nav-item", "aria-current": key === section ? "page" : null,
         onclick: () => openSettings(key),
       }, icon(iconName), text))),
@@ -160,14 +169,14 @@ function settingsFrame(content) {
 function renderSettings() {
   if (!settingsOpen() || !settings) return;
   const scroll = $("settings").querySelector(".set-main")?.scrollTop || 0;
-  const body = { mailboxes: mailboxesSection, ai: aiSection, labels: labelsSection, alerts: alertsSection, team: teamSection }[section]();
+  const body = { mailboxes: mailboxesSection, ai: aiSection, labels: labelsSection, alerts: alertsSection, team: teamSection, requests: requestsSection }[section]();
   $("settings").replaceChildren(settingsFrame([
     settings.error ? el("p", { class: "note warn" }, icon("warning"), el("span", { text: settings.error })) : null,
-    section === "team" ? null : el("div", { class: "health-slot" }, healthLine()),
+    NO_HEALTH.includes(section) ? null : el("div", { class: "health-slot" }, healthLine()),
     body,
   ]));
   $("settings").querySelector(".set-main").scrollTop = scroll;
-  if (section !== "team" && !health && !healthRunning) runHealth();
+  if (!NO_HEALTH.includes(section) && !health && !healthRunning) runHealth();
 }
 
 async function reload(message) {
@@ -285,6 +294,7 @@ function mailboxRow(box) {
     el("span", { class: `chip ${state[0]}`, text: state[1], title: box.stopped ? `n8n cannot start it: ${box.stopped}` : null }),
     el("span", { class: "set-row-meta muted", text: replies }),
     el("span", { class: "row-actions" },
+      box.workflow_id ? expectSelect(box) : null,
       box.workflow_id ? el("button", {
         type: "button", class: "btn small",
         onclick: () => mailboxAction(`/api/integrations/mailboxes/${encodeURIComponent(box.label)}/${box.active ? "pause" : "resume"}`, "POST",
@@ -303,6 +313,27 @@ function mailboxRow(box) {
           }
         },
       }, "Remove") : null));
+}
+
+// How often an email is expected: quieter for longer and the health line warns (for a signed-in mailbox: press Reconnect).
+function expectSelect(box) {
+  const hours = EXPECT_HOURS.includes(box.expect_hours) ? EXPECT_HOURS : [...EXPECT_HOURS, box.expect_hours].sort((a, b) => a - b);
+  const choice = select("expect", hours.map((h) => [String(h), h % 24 ? `Mail every ${h} h` : `Mail every ${h / 24 === 1 ? "day" : `${h / 24} days`}`]), String(box.expect_hours));
+  choice.className = "btn small expect";
+  choice.setAttribute("aria-label", `Warn when no email comes into ${box.label} for this long`);
+  choice.title = "Warn when no email comes in for this long";
+  choice.addEventListener("change", async () => {
+    try {
+      await api(`/api/integrations/mailboxes/${encodeURIComponent(box.label)}/expect`, { method: "PUT", body: { hours: Number(choice.value) } });
+      box.expect_hours = Number(choice.value);
+      toast(`MailFlow warns when ${box.label} is quiet for longer than that.`);
+      runHealth();
+    } catch (error) {
+      choice.value = String(box.expect_hours);
+      toast(error.message, true);
+    }
+  });
+  return choice;
 }
 
 async function mailboxAction(path, method, message) {
@@ -908,6 +939,7 @@ function labelsSection() {
 let team = null; // the people, loaded when Team is shown
 let teamMailboxes = []; // the mailboxes a staff member can be given (/api/users/mailboxes)
 let accessOf = null; // the id of the person whose Mailboxes form is open
+let accountMail = { mailbox: null, choices: [] }; // the mailbox that sends password reset links (/api/account-mail)
 
 function badge(text, cls = "") {
   return el("span", { class: `chip ${cls}`.trim(), text });
@@ -920,7 +952,7 @@ function teamSection() {
   }
   const add = el("button", { type: "submit", class: "btn primary" }, "Add person");
   const password = el("input", { name: "password", type: "password", autocomplete: "new-password", minlength: googleSignIn ? null : "12", required: !googleSignIn });
-  const form = el("form", { class: "set-form", novalidate: true },
+  const form = el("form", { class: "set-form", novalidate: true, "aria-label": "Add a person" },
     el("div", { class: "grid" },
       field("Name", el("input", { name: "name", required: true })),
       field("Email", el("input", { name: "email", type: "email", required: true })),
@@ -948,12 +980,36 @@ function teamSection() {
     sectionHead("Team", "Who can sign in. Staff work the queue; admins also manage Settings and the team."),
     el("ul", { class: "set-list" }, team.flatMap((user) => [personRow(user), user.id === accessOf ? accessForm(user) : null])),
     panelLess("Add a person", form),
+    accountMailPanel(),
   ];
+}
+
+// "Forgot password?" on the sign-in page: on only with a mailbox picked here to send the links.
+function accountMailPanel() {
+  const save = el("button", { type: "submit", class: "btn primary" }, "Save");
+  const choices = [["", "Nobody: no “Forgot password?” (an admin resets passwords)"], ...accountMail.choices.map((label) => [label, label])];
+  const form = el("form", { class: "set-form", novalidate: true, "aria-label": "Send account emails from" },
+    field("Send account emails from", select("mailbox", choices, accountMail.mailbox || ""),
+      accountMail.choices.length ? "Password reset links leave over this mailbox's SMTP; people then find “Forgot password?” on the sign-in page."
+        : "Set up replies over SMTP for a mailbox first (Mailboxes); then it can send password reset links."),
+    errorLine(),
+    el("div", { class: "row-buttons" }, save));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const mailbox = form.mailbox.value || null;
+    attempt(form, save, "Saving…",
+      () => api("/api/account-mail", { method: "PUT", body: { mailbox } }),
+      async (result, box) => {
+        accountMail = result;
+        said(box, mailbox ? `Reset links now come from ${mailbox}.` : "“Forgot password?” is off.");
+      });
+  });
+  return panelLess("Password reset by email", form);
 }
 
 async function loadTeam() {
   try {
-    [team, teamMailboxes] = await Promise.all([api("/api/users"), api("/api/users/mailboxes")]);
+    [team, teamMailboxes, accountMail] = await Promise.all([api("/api/users"), api("/api/users/mailboxes"), api("/api/account-mail")]);
   } catch (error) {
     team = [];
     toast(error.message, true);
@@ -1010,7 +1066,8 @@ function personRow(user) {
   return el("li", { class: user.active ? "set-row" : "set-row disabled" },
     avatar(user.name, "sm"),
     el("span", { class: "set-row-main" }, el("b", { text: user.name }), el("span", { class: "muted", text: user.email })),
-    el("span", { class: "chips" }, badge(user.is_admin ? "Admin" : "Staff", user.is_admin ? "role" : ""), user.active ? null : badge("Disabled", "off")),
+    el("span", { class: "chips" }, badge(user.is_admin ? "Admin" : "Staff", user.is_admin ? "role" : ""), user.active ? null : badge("Disabled", "off"),
+      user.two_step ? badge("Two-step") : null),
     el("span", { class: "chips set-row-meta" }, ways),
     el("span", { class: "row-actions" }, self ? el("span", { class: "muted small", text: "That's you" }) : [
       user.is_admin ? null : el("button", {
@@ -1022,6 +1079,11 @@ function personRow(user) {
         type: "button", class: user.active ? "btn small danger" : "btn small",
         onclick: () => personAction(`/api/users/${user.id}/${user.active ? "disable" : "enable"}`, user.active ? `${user.name} can no longer sign in.` : `${user.name} can sign in again.`),
       }, user.active ? "Disable" : "Enable"),
+      user.two_step ? el("button", {
+        type: "button", class: "btn small", title: "For someone who lost their phone and recovery codes",
+        onclick: () => personAction(`/api/users/${user.id}/two-step/clear`, `${user.name} signs in with the password alone until they set two-step sign-in up again.`),
+      }, "Reset two-step") : null,
+      el("button", { type: "button", class: "btn small danger", onclick: () => openDelete(user) }, "Delete"),
     ]));
 }
 
@@ -1055,6 +1117,67 @@ $("reset-form").addEventListener("submit", async (event) => {
     formError(event.target, error.message);
   }
 });
+
+// Delete an account: the name typed in full first.
+let deleting = null;
+function openDelete(user) {
+  deleting = user;
+  $("delete-who").textContent = `${user.name} · ${user.email}`;
+  $("delete-form").reset();
+  $("delete-form").querySelector("button[type=submit]").disabled = true;
+  openDialog($("delete-dialog"));
+}
+$("delete-form").addEventListener("input", (event) => {
+  event.currentTarget.querySelector("button[type=submit]").disabled = event.currentTarget.name.value.trim() !== deleting?.name;
+});
+$("delete-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const done = await api(`/api/users/${deleting.id}`, { method: "DELETE", body: { name: event.target.name.value } });
+    $("delete-dialog").close();
+    toast(`${deleting.name}'s account is deleted.${done.freed ? ` ${done.freed} of their emails went back to the queue.` : ""}`);
+    team = null;
+    renderSettings();
+  } catch (error) {
+    formError(event.target, error.message);
+  }
+});
+
+// --- requests from the welcome page's contact form -------------------------------------
+
+function requestsSection() {
+  const list = contactRequests?.requests || [];
+  const waiting = list.filter((r) => !r.handled_at).length;
+  return [
+    sectionHead("Requests", "Sent with the contact form on the welcome page. Answer them by email; each is deleted 180 days after it came in.",
+      el("button", { type: "button", class: "btn", onclick: () => reload() }, icon("refresh"), "Refresh")),
+    contactRequests ? null : el("p", { class: "note warn" }, icon("warning"), el("span", { text: "The requests could not be read just now." })),
+    list.length ? el("p", { class: "muted", text: waiting ? `${waiting} not handled yet.` : "All handled." }) : null,
+    list.length ? el("ul", { class: "set-list requests" }, list.map(requestRow))
+      : el("div", { class: "set-empty" }, el("b", { text: "No requests yet" }), el("p", { class: "muted", text: "What people send with the form shows here." })),
+  ];
+}
+
+function requestRow(r) {
+  return el("li", { class: r.handled_at ? "request handled" : "request" },
+    el("div", { class: "request-head" },
+      el("span", { class: "set-row-main" },
+        el("b", { text: r.name }),
+        el("span", { class: "muted" },
+          el("a", { href: `mailto:${r.email}`, text: r.email }), ` · ${r.team_size} people · ${showTime(r.at * 1000, fullTime)}`)),
+      r.handled_at ? el("span", { class: "chip on", text: "Handled" })
+        : el("button", { type: "button", class: "btn small", onclick: () => markHandled(r) }, "Mark handled")),
+    el("p", { class: "request-message", text: r.message }));
+}
+
+async function markHandled(r) {
+  try {
+    await api(`/api/contact/requests/${r.id}/handled`, { method: "POST" });
+    await reload(`${r.name}'s request is marked handled.`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
 
 // --- wiring -------------------------------------------------------------------------
 

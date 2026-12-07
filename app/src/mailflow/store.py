@@ -104,6 +104,55 @@ CREATE TABLE IF NOT EXISTS collector_restarts (
     error TEXT             -- NULL: n8n took it back; else why it would not start
 );
 CREATE INDEX IF NOT EXISTS collector_restarts_workflow ON collector_restarts(workflow_id, at);
+-- Two-step sign-in (auth.py): one row per person who started setting it up. The secret is sealed with
+-- MAILFLOW_SECRET_KEY (vault.py) when the server has one ("v:" + token), else kept as is ("p:" + base32).
+CREATE TABLE IF NOT EXISTS user_totp (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    secret TEXT NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0,  -- 0: shown, but no code typed yet, so not asked at sign-in
+    last_step INTEGER NOT NULL DEFAULT 0,  -- the 30-second step of the last code used: it and older ones are refused
+    created_at REAL NOT NULL
+);
+-- Its single-use recovery codes: only their SHA-256.
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    PRIMARY KEY (user_id, code_hash)
+);
+-- Password reset links sent by email: the SHA-256 of the token, at most one per person, used once.
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+-- Small settings an admin picks in the page (e.g. which mailbox sends account emails); key → text.
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- How often an email is expected from a mailbox (Settings → Mailboxes): quieter for longer and the
+-- status check warns. No row: QUIET_HOURS (notify.py).
+CREATE TABLE IF NOT EXISTS mailbox_expect (
+    label TEXT PRIMARY KEY,
+    hours INTEGER NOT NULL
+);
+-- Requests sent with the contact form on the welcome page (contact.py); deleted after CONTACT_SECONDS.
+CREATE TABLE IF NOT EXISTS contact_requests (
+    id INTEGER PRIMARY KEY,
+    at REAL NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    team_size TEXT NOT NULL,
+    message TEXT NOT NULL,
+    handled_at REAL        -- NULL: nobody has marked it handled yet
+);
+CREATE INDEX IF NOT EXISTS contact_requests_at ON contact_requests(at);
+-- Telegram notices the app sent through MailFlow · Notify (notify.py), so each is sent once: "quiet:LABEL"
+-- while a mailbox stays quiet, "secret" for the day's Microsoft client secret notice.
+CREATE TABLE IF NOT EXISTS alerts_sent (
+    key TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
 """
 NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on them go a month later
 # Added after the first release: an existing users table gets the column on start.
@@ -119,8 +168,17 @@ MAILBOX_COLUMNS = {
 OAUTH_KINDS = ("gmail", "outlook")
 NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
+# Activity of a deleted account: its lines keep their text but point at FORMER ("Former team member"),
+# not at the old id, which SQLite may give to the next person added. SYSTEM: a line nobody did.
+FORMER = 0
+SYSTEM = -1
+FORMER_NAME = "Former team member"
+BACK_TO_QUEUE = "A former team member's email went back to the queue"
+# Every user query: the row, and whether two-step sign-in is on for it.
+USERS = "SELECT u.*, EXISTS(SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed = 1) AS two_step FROM users u"
 BACKUPS_KEPT = 50
 RESTARTS_SECONDS = 30 * 24 * 3600  # a restart is shown for a day; its row is kept a month
+CONTACT_SECONDS = 180 * 24 * 3600  # contact requests from the welcome page are kept this long
 
 
 @dataclass(frozen=True)
@@ -132,6 +190,7 @@ class User:
     is_admin: bool
     active: bool
     google_sub: str | None = None
+    two_step: bool = False  # signing in with a password also asks for a code (auth.py)
 
     @property
     def google_only(self) -> bool:
@@ -170,7 +229,8 @@ class Store:
         if row is None:
             return None
         return User(
-            row["id"], row["email"], row["name"], row["pw_hash"], bool(row["is_admin"]), bool(row["active"]), row["google_sub"]
+            row["id"], row["email"], row["name"], row["pw_hash"], bool(row["is_admin"]), bool(row["active"]), row["google_sub"],
+            bool(row["two_step"]),
         )
 
     # users
@@ -187,18 +247,18 @@ class Store:
         return cursor.lastrowid
 
     def user_by_email(self, email: str) -> User | None:
-        rows = self._run("SELECT * FROM users WHERE email = ?", (normal_email(email),))
+        rows = self._run(f"{USERS} WHERE u.email = ?", (normal_email(email),))
         return self._user(rows[0] if rows else None)
 
     def user_by_id(self, user_id: int) -> User | None:
-        rows = self._run("SELECT * FROM users WHERE id = ?", (user_id,))
+        rows = self._run(f"{USERS} WHERE u.id = ?", (user_id,))
         return self._user(rows[0] if rows else None)
 
     def list_users(self) -> list[User]:
-        return [self._user(r) for r in self._run("SELECT * FROM users ORDER BY name, email")]
+        return [self._user(r) for r in self._run(f"{USERS} ORDER BY u.name, u.email")]
 
     def user_by_google_sub(self, sub: str) -> User | None:
-        rows = self._run("SELECT * FROM users WHERE google_sub = ?", (sub,))
+        rows = self._run(f"{USERS} WHERE u.google_sub = ?", (sub,))
         return self._user(rows[0] if rows else None)
 
     def link_google(self, user_id: int, sub: str) -> bool:
@@ -211,14 +271,126 @@ class Store:
         self._run("UPDATE users SET google_sub = NULL WHERE id = ?", (user_id,))
 
     def set_password(self, user_id: int, pw_hash: str) -> None:
-        """New password; every session of that user ends."""
+        """New password; every session of that user ends, and so does a reset link sent before."""
         self._run("UPDATE users SET pw_hash = ? WHERE id = ?", (pw_hash, user_id))
+        self._run("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
         self.end_sessions_of(user_id)
 
     def set_active(self, user_id: int, active: bool) -> None:
         self._run("UPDATE users SET active = ? WHERE id = ?", (int(active), user_id))
         if not active:
             self.end_sessions_of(user_id)
+
+    def delete_user(self, user_id: int, now: float) -> list[int]:
+        """Remove the account and everything kept about it: sessions, failed logins, the Google link,
+        mailbox access, two-step sign-in and reset links. The emails it held go back to nobody (with an
+        activity line each); its past activity stays, shown as FORMER_NAME. ValueError for the last
+        active admin. Returns the emails that went back to the queue."""
+        with self._lock, self._db:  # one transaction: committed whole, or rolled back
+            self._db.execute("BEGIN")
+            row = self._db.execute("SELECT email, is_admin, active FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row is None:
+                return []
+            if row["is_admin"] and row["active"]:
+                others = self._db.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1 AND active = 1 AND id != ?", (user_id,)).fetchone()[0]
+                if not others:
+                    raise ValueError("This is the last active admin: make someone else an admin first.")
+            freed = [r["row_id"] for r in self._db.execute("SELECT row_id FROM assignments WHERE user_id = ?", (user_id,))]
+            self._db.execute("DELETE FROM assignments WHERE user_id = ?", (user_id,))
+            self._db.executemany(
+                "INSERT INTO activity (row_id, user_id, at, text) VALUES (?, ?, ?, ?)", [(r, SYSTEM, now, BACK_TO_QUEUE) for r in freed])
+            self._db.execute("UPDATE activity SET user_id = ? WHERE user_id = ?", (FORMER, user_id))
+            for table in ("sessions", "user_mailboxes", "user_totp", "recovery_codes", "password_resets"):
+                self._db.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))  # table names from the list above, never input
+            self._db.execute("DELETE FROM mailbox_starts WHERE admin_id = ?", (user_id,))
+            self._db.execute("DELETE FROM login_failures WHERE key IN (?, ?)", (f"email:{row['email']}", f"reset:{row['email']}"))
+            # What an admin set up stays; who did it is no longer known.
+            self._db.execute("UPDATE mailboxes SET updated_by = NULL WHERE updated_by = ?", (user_id,))
+            self._db.execute("UPDATE n8n_backups SET by = NULL WHERE by = ?", (user_id,))
+            self._db.execute("UPDATE sorting SET updated_by = NULL WHERE updated_by = ?", (user_id,))
+            self._db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            return freed
+
+    # two-step sign-in (auth.py)
+
+    def totp(self, user_id: int) -> dict | None:
+        """{secret, confirmed, last_step} of this person's two-step sign-in, or None."""
+        rows = self._run("SELECT secret, confirmed, last_step FROM user_totp WHERE user_id = ?", (user_id,))
+        return {"secret": rows[0]["secret"], "confirmed": bool(rows[0]["confirmed"]), "last_step": rows[0]["last_step"]} if rows else None
+
+    def start_totp(self, user_id: int, secret: str, now: float) -> bool:
+        """A new secret being set up; False (nothing changed) when two-step sign-in is already on."""
+        with self._lock:
+            cursor = self._db.execute(
+                "INSERT INTO user_totp (user_id, secret, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE"
+                " SET secret = excluded.secret, last_step = 0, created_at = excluded.created_at WHERE confirmed = 0",
+                (user_id, secret, now),
+            )
+            return cursor.rowcount == 1
+
+    def confirm_totp(self, user_id: int, step: int, code_hashes: list[str]) -> bool:
+        """Turn it on with the first code (its step is used up) and these recovery codes; False when it
+        was not being set up, or that step was used already."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN")
+            cursor = self._db.execute(
+                "UPDATE user_totp SET confirmed = 1, last_step = ? WHERE user_id = ? AND confirmed = 0 AND last_step < ?",
+                (step, user_id, step))
+            if cursor.rowcount != 1:
+                return False
+            self._db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+            self._db.executemany("INSERT INTO recovery_codes VALUES (?, ?)", [(user_id, h) for h in code_hashes])
+            return True
+
+    def use_totp_step(self, user_id: int, step: int) -> bool:
+        """Use up a code's step; False when it, or a later one, was used already (a replay)."""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE user_totp SET last_step = ? WHERE user_id = ? AND confirmed = 1 AND last_step < ?", (step, user_id, step))
+            return cursor.rowcount == 1
+
+    def use_recovery_code(self, user_id: int, code_hash: str) -> bool:
+        with self._lock:
+            return self._db.execute("DELETE FROM recovery_codes WHERE user_id = ? AND code_hash = ?", (user_id, code_hash)).rowcount == 1
+
+    def recovery_codes_left(self, user_id: int) -> int:
+        return self._run("SELECT COUNT(*) FROM recovery_codes WHERE user_id = ?", (user_id,))[0][0]
+
+    def clear_totp(self, user_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM user_totp WHERE user_id = ?", (user_id,))
+            self._db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+
+    # password reset links (auth.py)
+
+    def add_reset(self, token_hash: str, user_id: int, now: float) -> None:
+        """A new link for this person; one sent before stops working."""
+        self._run(
+            "INSERT INTO password_resets VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE"
+            " SET token_hash = excluded.token_hash, created_at = excluded.created_at", (token_hash, user_id, now))
+
+    def take_reset(self, token_hash: str, since: float) -> int | None:
+        """The person whose link this is, if it was made after `since`; the link is gone afterwards either way."""
+        rows = self._run("DELETE FROM password_resets WHERE token_hash = ? RETURNING user_id, created_at", (token_hash,))
+        return rows[0]["user_id"] if rows and rows[0]["created_at"] > since else None
+
+    # small settings
+
+    def setting(self, key: str) -> str | None:
+        rows = self._run("SELECT value FROM app_settings WHERE key = ?", (key,))
+        return rows[0]["value"] if rows else None
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        if value is None:
+            self._run("DELETE FROM app_settings WHERE key = ?", (key,))
+        else:
+            self._run("INSERT INTO app_settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+    def setting_once(self, key: str, value: str) -> str:
+        """The setting, set to `value` first if it had none (one writer wins)."""
+        self._run("INSERT INTO app_settings VALUES (?, ?) ON CONFLICT(key) DO NOTHING", (key, value))
+        return self.setting(key)
 
     # which mailboxes a person sees
 
@@ -300,14 +472,18 @@ class Store:
     def forget_failures(self, key: str) -> None:
         self._run("DELETE FROM login_failures WHERE key = ?", (key,))
 
-    def prune(self, failures_before: float, sessions_before: float, notes_before: float, starts_before: float) -> None:
-        """Drop failed logins, sessions, abandoned Google sign-ins and mailbox connects, and notes too old to matter."""
+    def prune(self, failures_before: float, sessions_before: float, notes_before: float, starts_before: float, resets_before: float) -> None:
+        """Drop failed logins, sessions, abandoned Google sign-ins, mailbox connects and reset links, and
+        notes and contact requests too old to matter."""
         self._run("DELETE FROM login_failures WHERE at < ?", (failures_before,))
         self._run("DELETE FROM sessions WHERE created_at < ?", (sessions_before,))
         self._run("DELETE FROM google_starts WHERE created_at < ?", (starts_before,))
         self._run("DELETE FROM mailbox_starts WHERE created_at < ?", (starts_before,))
+        self._run("DELETE FROM password_resets WHERE created_at < ?", (resets_before,))
         self._run("DELETE FROM assignments WHERE at < ?", (notes_before,))
         self._run("DELETE FROM activity WHERE at < ?", (notes_before,))
+        # auth passes notes_before = now - NOTES_SECONDS: contact requests go CONTACT_SECONDS after they came.
+        self._run("DELETE FROM contact_requests WHERE at < ?", (notes_before + NOTES_SECONDS - CONTACT_SECONDS,))
 
     # who has which email, and what was done to it
 
@@ -336,11 +512,12 @@ class Store:
         self._run("INSERT INTO activity (row_id, user_id, at, text) VALUES (?, ?, ?, ?)", (row_id, user_id, now, text))
 
     def activity(self, row_id: int, limit: int = 50) -> list[dict]:
-        """Newest first, with the name of whoever did it."""
+        """Newest first, with the name of whoever did it: FORMER_NAME for a deleted account, None for a line nobody did."""
         rows = self._run(
-            "SELECT a.at, a.text, u.name FROM activity a JOIN users u ON u.id = a.user_id"
+            "SELECT a.at, a.text, CASE WHEN a.user_id = ? THEN NULL ELSE COALESCE(u.name, ?) END AS name"
+            " FROM activity a LEFT JOIN users u ON u.id = a.user_id"
             " WHERE a.row_id = ? ORDER BY a.at DESC, a.id DESC LIMIT ?",
-            (row_id, limit),
+            (SYSTEM, FORMER_NAME, row_id, limit),
         )
         return [{"at": row["at"], "name": row["name"], "text": row["text"]} for row in rows]
 
@@ -404,6 +581,7 @@ class Store:
         """A removed mailbox: gone from Settings, and from every person narrowed to it."""
         self._run("DELETE FROM mailboxes WHERE label = ?", (label,))
         self._run("DELETE FROM user_mailboxes WHERE mailbox = ? AND mailbox != ?", (label, NARROWED))
+        self._run("DELETE FROM mailbox_expect WHERE label = ?", (label,))
 
     def smtp_labels(self) -> list[str]:
         return [row["label"] for row in self._run("SELECT label FROM mailboxes WHERE smtp IS NOT NULL ORDER BY label")]
@@ -433,6 +611,50 @@ class Store:
     def forget_restarts(self, workflow_id: str) -> None:
         """An admin paused, resumed or removed the collector: what the watchdog did to it no longer counts."""
         self._run("DELETE FROM collector_restarts WHERE workflow_id = ?", (workflow_id,))
+
+    # how often an email is expected from each mailbox (the status check's quiet warning)
+
+    def expected_hours(self) -> dict[str, int]:
+        return {row["label"]: row["hours"] for row in self._run("SELECT label, hours FROM mailbox_expect")}
+
+    def set_expected_hours(self, label: str, hours: int | None) -> None:
+        """None: back to the default."""
+        if hours is None:
+            self._run("DELETE FROM mailbox_expect WHERE label = ?", (label,))
+        else:
+            self._run("INSERT INTO mailbox_expect (label, hours) VALUES (?, ?) ON CONFLICT(label) DO UPDATE SET hours = excluded.hours",
+                      (label, hours))
+
+    # requests from the welcome page's contact form (contact.py)
+
+    def add_contact_request(self, name: str, email: str, team_size: str, message: str, now: float) -> int:
+        with self._lock:
+            return self._db.execute(
+                "INSERT INTO contact_requests (at, name, email, team_size, message) VALUES (?, ?, ?, ?, ?)",
+                (now, name, email, team_size, message),
+            ).lastrowid
+
+    def contact_requests(self, limit: int) -> list[dict]:
+        """Newest first: the ones not handled yet, then the handled ones."""
+        rows = self._run("SELECT * FROM contact_requests ORDER BY handled_at IS NOT NULL, at DESC, id DESC LIMIT ?", (limit,))
+        return [dict(row) for row in rows]
+
+    def handle_contact_request(self, request_id: int, now: float) -> bool:
+        """Marked handled (the first time only); False when there is no such request."""
+        with self._lock:
+            self._db.execute("UPDATE contact_requests SET handled_at = ? WHERE id = ? AND handled_at IS NULL", (now, request_id))
+            return self._db.execute("SELECT 1 FROM contact_requests WHERE id = ?", (request_id,)).fetchone() is not None
+
+    # Telegram notices already sent (notify.py)
+
+    def alerts_sent(self) -> dict[str, float]:
+        return {row["key"]: row["at"] for row in self._run("SELECT key, at FROM alerts_sent")}
+
+    def set_alert_sent(self, key: str, at: float) -> None:
+        self._run("INSERT INTO alerts_sent (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at", (key, at))
+
+    def clear_alert_sent(self, key: str) -> None:
+        self._run("DELETE FROM alerts_sent WHERE key = ?", (key,))
 
     # the labels the AI sorts with (sorting.py); no row: the default preset
 

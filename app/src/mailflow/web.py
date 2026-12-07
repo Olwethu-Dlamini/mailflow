@@ -13,18 +13,21 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi import Path as PathParam
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
-from . import auth, config, integrations_api, mailer, queue, sorting
+from . import auth, config, contact, integrations_api, mailer, notify, queue, sorting
 from .google import CALLBACK_PATH, GoogleLogin, GoogleRefused
 from .integrations import IntegrationError, N8nAdmin, reply_path
 from .mailer import MailError, Smtp
@@ -88,6 +91,40 @@ class NewPassword(BaseModel):
     new: str
 
 
+class Challenge(BaseModel):
+    challenge: str
+
+
+class ChallengeCode(BaseModel):
+    challenge: str
+    code: str
+
+
+class Code(BaseModel):
+    code: str
+
+
+class TurnOff(BaseModel):
+    proof: str  # a code from the app, a recovery code, or the password
+
+
+class Forgot(BaseModel):
+    email: str
+
+
+class ResetByLink(BaseModel):
+    token: str
+    password: str
+
+
+class Deletion(BaseModel):
+    name: str  # the account's name, typed to confirm
+
+
+class AccountMail(BaseModel):
+    mailbox: str | None  # None: no account emails (no "Forgot password?")
+
+
 class StatusChange(BaseModel):
     to: str
 
@@ -130,8 +167,27 @@ class MailboxAccess(BaseModel):
 def _user_json(user: User) -> dict:
     return {
         "id": user.id, "email": user.email, "name": user.name, "is_admin": user.is_admin, "active": user.active,
-        "google_linked": user.google_sub is not None, "google_only": user.google_only,
+        "google_linked": user.google_sub is not None, "google_only": user.google_only, "two_step": user.two_step,
     }
+
+
+ACCOUNT_MAIL = "account_mail_from"  # app_settings: the mailbox whose SMTP sends password reset links
+
+
+def _reset_message(smtp: Smtp, user: User, link: str) -> EmailMessage:
+    message = EmailMessage()
+    message["From"] = formataddr((" ".join(smtp.from_name.split()) or "MailFlow", smtp.from_address))
+    message["To"] = user.email
+    message["Subject"] = "Reset your MailFlow password"
+    message["Date"] = formatdate(usegmt=True)
+    message["Message-ID"] = make_msgid(domain=smtp.from_address.rpartition("@")[2] or None)
+    message.set_content(
+        f"Someone (hopefully you) asked to reset the MailFlow password of {user.email}.\n\n"
+        f"Set a new password here, within 30 minutes:\n{link}\n\n"
+        "The link works once. Setting a new password signs you out everywhere.\n"
+        "If you did not ask for this, ignore this email: your password stays as it is.\n"
+    )
+    return message
 
 
 def _pages() -> tuple[dict[str, str], str]:
@@ -193,7 +249,8 @@ def create_app(
     n8n_admin = n8n_admin or N8nAdmin(settings)
     outside = outside or httpx.AsyncClient(timeout=httpx.Timeout(20.0))  # AI providers and Telegram
     vault = Vault(settings.secret_key)
-    watchdog = Watchdog(n8n_admin, engine, store, clock)
+    notifier = notify.Notifier(n8n_admin, engine, store, settings, clock)  # Telegram notices through MailFlow · Notify (notify.py)
+    watchdog = Watchdog(n8n_admin, engine, store, clock, notifier=notifier)
     # Over https the "__Host-" prefix ties the session cookie to this exact host, so a sibling
     # subdomain cannot plant its own; plain-http testing cannot use the prefixes.
     cookie = f"__Host-{COOKIE}" if settings.cookie_secure else COOKIE
@@ -220,6 +277,8 @@ def create_app(
                 await client.aclose()
 
     app = FastAPI(title="MailFlow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    # Lists and pages are text that compresses 5-7×; below 1 KB it is not worth the work.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     def client_ip(request: Request) -> str:
         peer = request.client.host if request.client else ""
@@ -247,7 +306,7 @@ def create_app(
         if request.headers.get("x-mailflow") != "1" or (origin and origin != settings.site_origin):
             return JSONResponse({"error": "Refused: this change did not come from the MailFlow page."}, 403)
         # The whole body is read into memory before it is checked, so cap it up front
-        # (the container has 128 MB). A browser always sends Content-Length for these requests.
+        # (the container has 256 MB). A browser always sends Content-Length for these requests.
         if "chunked" in request.headers.get("transfer-encoding", "").lower():
             return JSONResponse({"error": "Content-Length required."}, 411)
         try:
@@ -275,7 +334,7 @@ def create_app(
             # Only this version's files: an old or future ?v, or a missing file, must not stay in a
             # shared cache for a year (the next version's hash can be worked out from the source).
             response.headers["Cache-Control"] = YEAR
-        elif request.url.path.startswith("/static/") or request.url.path in ("/login", "/privacy"):
+        elif request.url.path.startswith("/static/") or request.url.path in ("/login", "/reset", "/privacy"):
             # The sign-in and privacy pages and unstamped files: re-check with the server on every load.
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -345,19 +404,34 @@ def create_app(
         # The account, the list and the open email ride along with the page, so it shows them
         # without three more round trips. Only what is in memory: the page never waits for n8n.
         q = request.query_params
-        boot = {"me": _user_json(user), "google": google is not None, "timeZone": settings.time_zone}
+        boot = {
+            "me": _user_json(user), "google": google is not None, "timeZone": settings.time_zone,
+            "twoStepRequired": auth.needs_two_step(user, settings.require_2fa),
+        }
         if engine.ready:
             boot["inbox"] = await _inbox_json(q.get("view", "reply"), q.get("mailbox", ""), q.get("topic", ""), q.get("sender", ""), user)
             wanted = q.get("id", "")
-            row = engine.cached_row(int(wanted)) if wanted.isascii() and wanted.isdigit() and len(wanted) <= 18 else None
+            row = engine.cached_row(int(wanted), body=True) if wanted.isascii() and wanted.isdigit() and len(wanted) <= 18 else None
             if row is not None and _shows(visible(user), row):
                 boot["email"] = _email_json(row)
         # As data, not script (the CSP runs none inline); "<" escaped so no text can close the tag.
         data = json.dumps(boot).replace("<", "\\u003c")
         return HTMLResponse(pages["index.html"].replace("</body>", f'<script type="application/json" id="boot">{data}</script>\n</body>'))
 
+    def _account_mailbox() -> dict | None:
+        """The mailbox an admin picked to send account emails, while its SMTP is set up; else None."""
+        label = store.setting(ACCOUNT_MAIL)
+        saved = store.mailbox(label) if label else None
+        return saved if saved and saved.get("smtp") and saved.get("smtp_secret") else None
+
     @app.get("/login")
     def login_page():
+        # "Forgot password?" only where reset links can be sent.
+        page = pages["login.html"]
+        return HTMLResponse(page.replace("data-reset hidden", "data-reset") if _account_mailbox() else page)
+
+    @app.get("/reset")
+    def reset_page():  # where a reset link lands; the token is in the #fragment, never sent here or logged
         return HTMLResponse(pages["login.html"])
 
     @app.get("/privacy")
@@ -374,14 +448,90 @@ def create_app(
         )
         return response
 
+    def _refused(refused: auth.LoginRefused) -> ApiError:
+        return ApiError(429 if str(refused) == auth.BUSY else 401, str(refused))
+
+    def _signed_in(request: Request, token: str, body: dict):
+        auth.logout(store, request.cookies.get(cookie, ""))  # a session this browser had before ends now
+        return _with_session(JSONResponse(body), token)
+
     @app.post("/api/login")
     def login(body: Login, request: Request):
         try:
-            token, user = auth.login(store, body.email, body.password, client_ip(request), clock())
+            token, user = auth.login(store, body.email, body.password, client_ip(request), clock(), settings.require_2fa)
         except auth.LoginRefused as refused:
-            raise ApiError(429 if str(refused) == auth.BUSY else 401, str(refused)) from None
-        auth.logout(store, request.cookies.get(cookie, ""))  # a session this browser had before ends now
-        return _with_session(JSONResponse(_user_json(user)), token)
+            raise _refused(refused) from None
+        except auth.CodeNeeded as needed:  # no session yet: the code, or setting two-step sign-in up, comes first
+            return {"step": "enrol" if needed.enrol else "code", "challenge": needed.challenge}
+        return _signed_in(request, token, _user_json(user))
+
+    @app.post("/api/login/code")
+    def login_code(body: ChallengeCode, request: Request):
+        try:
+            token, user = auth.finish_login(store, vault, body.challenge, body.code, client_ip(request), clock())
+        except auth.LoginRefused as refused:
+            raise _refused(refused) from None
+        return _signed_in(request, token, _user_json(user))
+
+    # Two-step sign-in required (MAILFLOW_REQUIRE_2FA) but not set up: right after the password, the
+    # sign-in page sets it up with the challenge, and the first code opens the session.
+
+    @app.post("/api/login/enrol")
+    def login_enrol(body: Challenge):
+        try:
+            return auth.enrol_begin(store, vault, auth.challenged_user(store, body.challenge, clock()), clock())
+        except auth.LoginRefused as refused:
+            raise _refused(refused) from None
+
+    @app.post("/api/login/enrol/confirm")
+    def login_enrol_confirm(body: ChallengeCode, request: Request):
+        try:
+            user = auth.challenged_user(store, body.challenge, clock())
+            codes = auth.enrol_finish(store, vault, user, body.code, client_ip(request), clock())
+        except auth.LoginRefused as refused:
+            raise _refused(refused) from None
+        token, user = auth.enrolled_login(store, store.user_by_id(user.id), clock())
+        log.info("%s turned on two-step sign-in", user.email)
+        return _signed_in(request, token, {**_user_json(user), "recovery_codes": codes})
+
+    # Forgot password: a link by email, from the mailbox an admin picked (Settings → Team).
+
+    def _send_reset(saved: dict, token: str, user: User) -> None:
+        """After the answer went out, so how long sending takes tells nothing about the address."""
+        smtp = Smtp(**json.loads(saved["smtp"]))
+        if not mailer.ADDRESS.fullmatch(user.email):
+            log.warning("no reset link for account %d: its email is not a plain address", user.id)
+            return
+        try:
+            mailer.send(smtp, vault.open(saved["smtp_secret"]), _reset_message(smtp, user, f"{settings.site_origin}/reset#{token}"), user.email)
+        except (MailError, VaultLocked) as error:
+            log.warning("reset link for %s not sent from %s: %s", user.email, saved["label"], error)
+            return
+        log.info("reset link sent to %s", user.email)
+
+    @app.post("/api/password/forgot")
+    def forgot_password(body: Forgot, request: Request, background: BackgroundTasks):
+        saved = _account_mailbox()
+        if saved is None:
+            raise ApiError(404, "Reset by email is not set up here. Ask an admin to reset your password.")
+        try:
+            started = auth.reset_begin(store, body.email, client_ip(request), clock())
+        except auth.LoginRefused as refused:
+            raise ApiError(429, str(refused)) from None
+        if started is not None:
+            background.add_task(_send_reset, saved, *started)
+        return {"ok": True}
+
+    @app.post("/api/password/reset")
+    def reset_password(body: ResetByLink):
+        try:
+            user = auth.reset_finish(store, body.token, body.password, clock())
+        except ValueError as error:
+            raise ApiError(400, str(error)) from None
+        except auth.LoginRefused as refused:
+            raise ApiError(429 if str(refused) == auth.BUSY else 400, str(refused)) from None
+        log.info("%s set a new password through a reset link", user.email)
+        return {"ok": True}
 
     # Continue with Google. Failures go back to the login page with a short code it explains.
 
@@ -537,6 +687,35 @@ def create_app(
         _forget(response, cookie, "/")
         return response
 
+    # two-step sign-in, from the account menu
+
+    @app.post("/api/me/two-step")
+    def two_step_start(user: Annotated[User, Depends(current_user)]):
+        try:
+            return auth.enrol_begin(store, vault, user, clock())
+        except auth.LoginRefused as refused:
+            raise ApiError(400, str(refused)) from None
+
+    @app.post("/api/me/two-step/confirm")
+    def two_step_confirm(body: Code, request: Request, user: Annotated[User, Depends(current_user)]):
+        try:
+            codes = auth.enrol_finish(store, vault, user, body.code, client_ip(request), clock())
+        except auth.LoginRefused as refused:
+            raise ApiError(429 if str(refused) == auth.BUSY else 400, str(refused)) from None
+        log.info("%s turned on two-step sign-in", user.email)
+        return {"recovery_codes": codes}
+
+    @app.post("/api/me/two-step/off")
+    def two_step_off(body: TurnOff, request: Request, user: Annotated[User, Depends(current_user)]):
+        if auth.needs_two_step(user, settings.require_2fa):
+            raise ApiError(400, "Two-step sign-in is required on this server, so it stays on.")
+        try:
+            auth.turn_off(store, vault, user, body.proof, client_ip(request), clock())
+        except auth.LoginRefused as refused:
+            raise ApiError(429 if str(refused) == auth.BUSY else 400, str(refused)) from None
+        log.info("%s turned off two-step sign-in", user.email)
+        return {"ok": True}
+
     # email
 
     def _reply_labels(seen: frozenset[str] | None = None) -> list[str]:
@@ -545,16 +724,34 @@ def create_app(
         labels = {*REPLY_MAILBOXES, *store.smtp_labels(), *store.oauth_labels()}
         return sorted(label for label in labels if seen is None or label in seen)
 
-    async def _inbox_json(view: str, mailbox: str, topic: str, sender: str, user: User) -> dict:
-        rows = await engine.recent_rows()
+    # The rows a person sees and their counts and filters, for the list in memory now (engine.version):
+    # the same for every view and page of it, so worked out once per mailbox set and labels.
+    summaries: dict[tuple, tuple[list[dict], queue.Summary]] = {}
+
+    def _summarized(rows: list[dict], seen: frozenset[str] | None, labels: sorting.Profile) -> tuple[list[dict], queue.Summary]:
+        topics, senders = tuple(labels.topic_names()), tuple(labels.sender_names())
+        key = (engine.version, seen, topics, senders)
+        if key not in summaries:
+            if any(known[0] != engine.version for known in summaries):
+                summaries.clear()  # an older list's: never asked for again
+            if seen is not None:  # before the counts, so they and the filters know only this mail
+                rows = [row for row in rows if row.get("mailbox") in seen]
+            summaries[key] = (rows, queue.summarize(rows, topics, senders))
+        return summaries[key]
+
+    async def _inbox_json(
+        view: str, mailbox: str, topic: str, sender: str, user: User, q: str = "", after: str = "", limit: int = queue.PAGE,
+    ) -> dict:
+        all_rows = await engine.recent_rows()
         seen = visible(user)
-        if seen is not None:  # before the list is built, so its counts and filters know only this mail
-            rows = [row for row in rows if row.get("mailbox") in seen]
         labels = sorting.current(store.sorting_json())
-        result = queue.build(
-            rows, view, mailbox, topic, sender, datetime.now(UTC), store.assignments(), user.id,
-            topics=labels.topic_names(), senders=labels.sender_names(),
-        )
+        rows, summary = _summarized(all_rows, seen, labels)
+        assigned = store.assignments()
+        try:
+            page = queue.page(rows, view, mailbox, topic, sender, datetime.now(UTC), assigned, user.id, q, after, limit)
+        except ValueError:
+            raise ApiError(400, "That list position is not one: load the list again.") from None
+        result = {**summary.json(assigned, user.id), **page}
         result["reply_mailboxes"] = _reply_labels(seen)
         # An older list served while a fresh one is read: the page asks again in a moment.
         result["stale"] = engine.stale
@@ -582,20 +779,25 @@ def create_app(
         store.add_activity(row_id, user.id, text, clock())
 
     @app.get("/api/inbox")
-    async def inbox(view: str = "reply", mailbox: str = "", topic: str = "", sender: str = "", user: User = Depends(current_user)):
-        return await _inbox_json(view, mailbox, topic, sender, user)
+    async def inbox(
+        view: str = "reply", mailbox: str = "", topic: str = "", sender: str = "", q: str = "", after: str = "",
+        limit: Annotated[int, Query(ge=1, le=queue.MAX_PAGE)] = queue.PAGE,
+        user: User = Depends(current_user),
+    ):
+        # Encoded straight to JSON: FastAPI's own encoder walks every value again and costs more than building the list.
+        return JSONResponse(await _inbox_json(view, mailbox, topic, sender, user, q[:200], after, limit))
 
-    async def _row(row_id: int, user: User) -> dict:
-        """The email, if this person may see it; one outside their mailboxes is "not found" too,
-        so nobody learns that it exists."""
-        row = await engine.get_row(row_id)
+    async def _row(row_id: int, user: User, body: bool = False) -> dict:
+        """The email, if this person may see it (with `body`, its text too); one outside their
+        mailboxes is "not found" too, so nobody learns that it exists."""
+        row = await engine.get_row(row_id, body)
         if row is None or not _shows(visible(user), row):
             raise ApiError(404, "This email was not found. It may have been cleaned up after 90 days.")
         return row
 
     @app.get("/api/emails/{row_id}")
     async def email(row_id: RowId, user: User = Depends(current_user)):
-        return _email_json(await _row(row_id, user))
+        return _email_json(await _row(row_id, user, body=True))
 
     @app.post("/api/emails/{row_id}/status")
     async def set_status(row_id: RowId, body: StatusChange, user: User = Depends(current_user)):
@@ -787,6 +989,43 @@ def create_app(
         store.set_active(_other_user(user_id, admin).id, True)
         return {"ok": True}
 
+    @app.post("/api/users/{user_id}/two-step/clear")
+    def clear_two_step(user_id: RowId, admin: Annotated[User, Depends(admin_user)]):
+        """For someone who lost their phone and recovery codes: they sign in with the password alone
+        (or set it up again first, where MAILFLOW_REQUIRE_2FA asks for it)."""
+        user = _other_user(user_id, admin)
+        store.clear_totp(user.id)
+        log.info("%s turned off two-step sign-in for %s", admin.email, user.email)
+        return {"ok": True}
+
+    @app.delete("/api/users/{user_id}")
+    def delete_user(user_id: RowId, body: Deletion, admin: Annotated[User, Depends(admin_user)]):
+        if user_id == admin.id:
+            raise ApiError(400, "You cannot delete your own account. Another admin can.")
+        user = _other_user(user_id, admin)
+        if body.name.strip() != user.name:
+            raise ApiError(400, f"Type the name {user.name} to delete this account.")
+        try:
+            freed = store.delete_user(user.id, clock())
+        except ValueError as error:
+            raise ApiError(400, str(error)) from None
+        log.info("%s deleted the account %d; %d emails went back to the queue", admin.email, user.id, len(freed))
+        return {"ok": True, "freed": len(freed)}
+
+    @app.get("/api/account-mail", dependencies=[Depends(admin_user)])
+    def account_mail():
+        """Which mailbox sends password reset links, and the ones that can (SMTP set up)."""
+        saved = _account_mailbox()
+        return {"mailbox": saved["label"] if saved else None, "choices": store.smtp_labels()}
+
+    @app.put("/api/account-mail")
+    def set_account_mail(body: AccountMail, admin: Annotated[User, Depends(admin_user)]):
+        if body.mailbox is not None and body.mailbox not in store.smtp_labels():
+            raise ApiError(400, "Choose a mailbox with replies over SMTP set up (Settings → Mailboxes).")
+        store.set_setting(ACCOUNT_MAIL, body.mailbox)
+        log.info("%s set account emails to come from %s", admin.email, body.mailbox or "nowhere")
+        return {"mailbox": body.mailbox, "choices": store.smtp_labels()}
+
     @app.post("/api/users/{user_id}/reset")
     def reset(user_id: int, body: Reset, admin: User = Depends(admin_user)):
         user = _other_user(user_id, admin)
@@ -802,7 +1041,9 @@ def create_app(
     integrations_api.add_routes(
         app, admin_user=admin_user, store=store, n8n=n8n_admin, engine=engine, outside=outside, vault=vault, clock=clock,
         reply_mailboxes=REPLY_MAILBOXES, sign_in=mailbox_sign_in, watchdog=watchdog, time_zone=settings.time_zone,
+        microsoft_secret_expires=settings.microsoft_client_secret_expires if settings.microsoft_client_id else None,
     )
+    contact.add_routes(app, store=store, admin_user=admin_user, client_ip=client_ip, clock=clock, offered=bool(settings.hosted_price and settings.contact_email), notifier=notifier)
 
     return app
 

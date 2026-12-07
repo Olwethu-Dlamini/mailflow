@@ -44,11 +44,17 @@ class FakeEngine:
         self.reply_result = "sent"
         self.stale = False
         self.ready = True
+        self.capped = False  # the row cap (Settings.row_cap) left no email out
 
     def warm(self):
         pass
 
-    def cached_row(self, row_id):
+    @property
+    def version(self):
+        # Like the real one: changes whenever the list does (here: whatever tests do to the rows).
+        return hash(json.dumps(self.rows, sort_keys=True, default=str))
+
+    def cached_row(self, row_id, body=False):
         return next((r for r in self.rows if r["id"] == row_id), None) if self.ready else None
 
     def _check(self):
@@ -62,7 +68,7 @@ class FakeEngine:
     async def fresh_rows(self):
         return await self.recent_rows()
 
-    async def get_row(self, row_id):
+    async def get_row(self, row_id, body=False):
         self._check()
         return next((r for r in self.rows if r["id"] == row_id), None)
 
@@ -400,6 +406,40 @@ def test_without_a_list_in_memory_the_page_does_not_wait_for_n8n(world):
     boot = boot_data(client.get("/?id=1").text)
     assert boot["me"]["email"] == "staff@example.com"
     assert "inbox" not in boot and "email" not in boot
+
+
+def test_the_inbox_comes_a_page_at_a_time_and_the_next_page_follows_on(world):
+    client, engine, _ = world
+    engine.rows = [
+        {"id": i, "message_id": f"<{i}@x>", "mailbox": "gmail", "priority": "Medium", "status": "open", "needs_reply": True,
+         "received_at": f"2026-11-{1 + i // 24:02d}T{i % 24:02d}:00:00Z", "subject": f"Email {i}"}
+        for i in range(1, 251)
+    ]
+    login(client)
+    first = client.get("/api/inbox?view=all")
+    assert first.headers["content-encoding"] == "gzip"  # a list compresses well
+    first = first.json()
+    assert (len(first["items"]), first["matched"], first["counts"]["all"]) == (100, 250, 250)
+    assert first["items"][0]["id"] == 250  # Everything: newest first
+    seen = [item["id"] for item in first["items"]]
+    after = first["next"]
+    for _ in range(5):  # bounded: a cursor that never moves must fail, not hang
+        if not after:
+            break
+        more = client.get("/api/inbox", params={"view": "all", "after": after}).json()
+        seen += [item["id"] for item in more["items"]]
+        after = more["next"]
+    assert seen == list(range(250, 0, -1))
+    assert client.get("/api/inbox", params={"view": "all", "after": "not-a-place"}).status_code == 400
+    assert client.get("/api/inbox?limit=1001").status_code == 422
+
+
+def test_the_inbox_counts_follow_a_change_to_the_list(world):
+    client, engine, _ = world
+    login(client)
+    assert client.get("/api/inbox").json()["counts"]["reply"] == 2
+    engine.rows[0]["status"] = "done"  # as the engine's list does after a change
+    assert client.get("/api/inbox").json()["counts"]["reply"] == 1
 
 
 def test_the_page_carries_the_configured_time_zone():

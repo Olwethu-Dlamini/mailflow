@@ -76,7 +76,7 @@ emails table ─▶ MailFlow web app ─▶ staff ─▶ replies (Gmail workflow
 - **The AI** runs on our own server by default (Mistral through Ollama). Rules handle the obvious
   mail first; the AI does the rest. If its answer is unusable, the email is kept and marked "Sort
   this email by hand", never dropped.
-- **The web app** is one small container (128 MB, read-only, no root), behind Cloudflare and our
+- **The web app** is one small container (256 MB, read-only, no root), behind Cloudflare and our
   own proxy. Staff work the queue; admins also have Settings.
 - **Is it modular?** Yes where it matters: one collector per mailbox, one shared sorting workflow,
   the app talks to n8n only through its API, and each part of the back end has one job. Not yet:

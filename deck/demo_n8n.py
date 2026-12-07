@@ -166,6 +166,7 @@ class FakeN8n:
         self.busy_activations = 0  # 409s an activate right after a deactivate gets (n8n still unpublishing)
         self._reactivating: dict[str, int] = {}
         self.executions: list[dict] = []  # the runs n8n kept, newest first
+        self.notices: list[dict] = []  # what MailFlow · Notify sent to Telegram: {chat_id, text, secret}
 
     @staticmethod
     def _answer(status: int, body) -> httpx.Response:
@@ -185,10 +186,23 @@ class FakeN8n:
             return answer
         if parts[0] == "credentials":
             return self._credentials(method, parts[1:], body)
+        if parts[0] == "webhook" and method == "POST":
+            return self._webhook("/".join(parts[1:]), request, body)
         if parts == ["executions"] and method == "GET":
             wanted = request.url.params.get("workflowId")
             return self._answer(200, {"data": [copy.deepcopy(e) for e in self.executions if e["workflowId"] == wanted], "nextCursor": None})
         return self._answer(404, {"message": "not found"})
+
+    def _webhook(self, path: str, request: httpx.Request, body) -> httpx.Response:
+        """Only MailFlow · Notify's webhook: like n8n, 404 while no published workflow listens on the path."""
+        for workflow in self.workflows.values():
+            nodes = workflow.get("nodes", [])
+            telegram = next((n for n in nodes if n["type"] == "n8n-nodes-base.telegram"), None)
+            if telegram and workflow.get("active") and any(n["type"] == "n8n-nodes-base.webhook" and n["parameters"].get("path") == path for n in nodes):
+                self.notices.append({"chat_id": telegram["parameters"]["chatId"], "text": body["text"],
+                                     "secret": request.headers.get("X-MailFlow-Secret")})
+                return self._answer(200, {"result": "sent"})
+        return self._answer(404, {"code": 404, "message": f"The requested webhook \"POST {path}\" is not registered."})
 
     def _workflows(self, method: str, rest: list[str], body) -> httpx.Response:
         if method == "GET" and not rest:

@@ -2,6 +2,7 @@
 
     docker compose exec mailflow mailflow user add --email you@example.com --name You --admin
     docker compose exec mailflow mailflow labels set --preset support
+    docker compose exec -it mailflow mailflow user delete someone@example.com
 
 Passwords are typed at a prompt (twice), never given as an argument, so they stay out of the shell history.
 """
@@ -41,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("reset", "disable", "enable"):
         user.add_parser(action, help=f"{action} an account").add_argument("--email", required=True)
     user.add_parser("list", help="list accounts")
+    user.add_parser("delete", help="delete an account and what is kept about it (asks first)").add_argument("email")
     labels = groups.add_parser("labels", help="the labels the AI sorts with").add_subparsers(dest="action", required=True)
     labels.add_parser("set", help="start from a label set (the installer runs it; n8n gets the same set)").add_argument(
         "--preset", required=True, choices=sorted(sorting.PRESETS))
@@ -68,6 +70,18 @@ def main(argv: list[str] | None = None) -> int:
     if found is None:
         print(f"No account for {args.email}", file=sys.stderr)
         return 1
+    if args.action == "delete":
+        typed = input(f"Delete {found.name} <{found.email}> for good? Emails they hold go back to the queue. Type the email address to confirm: ")
+        if typed.strip().lower() != found.email:
+            print("Not deleted.", file=sys.stderr)
+            return 1
+        try:
+            freed = store.delete_user(found.id, time.time())
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print(f"Deleted {found.email}; {len(freed)} emails went back to the queue")
+        return 0
     if args.action == "reset":
         store.set_password(found.id, auth.hash_password(_ask_password()))
     else:

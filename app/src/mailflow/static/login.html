@@ -50,6 +50,7 @@
         <span>Continue with Google</span>
       </a>
       <div id="or" class="or" data-google hidden>or with email</div>
+      <p id="login-error" class="notice" role="alert" hidden></p>
       <!-- method="post": if the script has not run yet, a native submit must not put the password in the URL -->
       <form id="login-form" method="post" novalidate>
         <label>Email <input type="email" name="email" autocomplete="username" required autofocus></label>
@@ -59,9 +60,41 @@
             <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false">Show</button>
           </span>
         </label>
-        <p id="login-error" class="notice" role="alert" hidden></p>
         <button type="submit" class="btn primary block">Sign in</button>
       </form>
+      <p class="fine" data-reset hidden><button type="button" id="forgot-open" class="link-btn">Forgot password?</button></p>
+      <!-- Two-step sign-in: the code after a right password -->
+      <form id="code-form" method="post" novalidate hidden>
+        <label>Code from your authenticator app
+          <input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="20" required>
+        </label>
+        <p class="muted small">No phone? Type one of your recovery codes instead.</p>
+        <button type="submit" class="btn primary block">Continue</button>
+      </form>
+      <!-- Two-step sign-in required here but not set up yet: set it up now -->
+      <form id="enrol-form" method="post" novalidate hidden>
+        <p class="muted">This server asks everyone in your role to use two-step sign-in. Scan the code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis…), then type the code it shows.</p>
+        <img class="qr" alt="QR code for your authenticator app" width="185" height="185">
+        <p class="muted small">Or type this key into the app: <code class="secret"></code></p>
+        <label>Code from the app <input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" required></label>
+        <button type="submit" class="btn primary block">Turn on and sign in</button>
+      </form>
+      <div id="recovery" hidden>
+        <p>Two-step sign-in is on. Keep these recovery codes somewhere safe: each one signs you in once if you lose your phone. They are not shown again.</p>
+        <ol class="recovery-codes"></ol>
+        <a class="btn primary block" href="/">I saved them: continue</a>
+      </div>
+      <form id="forgot-form" method="post" novalidate hidden>
+        <p class="muted">Type the email address of your account. If it has one, a link to set a new password arrives in a minute; it works for 30 minutes.</p>
+        <label>Email <input type="email" name="email" autocomplete="username" required></label>
+        <button type="submit" class="btn primary block">Send the link</button>
+      </form>
+      <form id="reset-form" method="post" novalidate hidden>
+        <label>New password (at least 12 characters) <input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+        <label>New password again <input type="password" name="again" autocomplete="new-password" minlength="12" required></label>
+        <button type="submit" class="btn primary block">Set the new password</button>
+      </form>
+      <p id="back-to-sign-in" class="fine" hidden><a href="/login">Back to sign in</a></p>
       <p class="fine">An admin adds accounts and resets passwords. <a href="/privacy">Privacy</a></p>
     </div>
   </section>

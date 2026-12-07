@@ -7,6 +7,7 @@ dependencies = [
     "cryptography>=44",
     "fastapi>=0.115",
     "httpx>=0.28",
+    "segno>=1.6.6",
     "uvicorn>=0.32",
 ]
 
@@ -24,6 +25,27 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+# CI runs `uvx ruff@0.17.6 check src tests` with ruff's default rules and these exceptions, so the
+# tree as it was when CI started linting passes without reformatting; new code gets no exceptions.
+[tool.ruff.lint]
+# The checkout may sit on a filesystem without permission bits, where every file looks executable.
+ignore = ["EXE002"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependencies are declared as `= Depends(...)` defaults; FastAPI calls them per request.
+extend-immutable-calls = ["fastapi.Depends"]
+
+[tool.ruff.lint.per-file-ignores]
+# Findings already in these files; drop an entry once the file is cleaned up.
+"src/mailflow/web.py" = ["FURB167"]
+"tests/test_auth.py" = ["RUF059"]
+"tests/test_google.py" = ["RUF059"]
+"tests/test_web.py" = ["RUF059"]
+"tests/test_mailbox_oauth.py" = ["I001"]
+"tests/test_sorting.py" = ["I001"]
+"tests/test_watchdog.py" = ["I001"]
+"tests/test_teamwork.py" = ["PLR1711", "RET501"]
 
 [build-system]
 requires = ["uv_build>=0.8,<0.14"]

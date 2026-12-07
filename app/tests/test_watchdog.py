@@ -6,15 +6,17 @@ tells it through its public API: a run of MailFlow · Errors (.planning-mailflow
 """
 
 import asyncio
+import dataclasses
 import logging
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from mailflow import auth, integrations
 from mailflow.integrations import N8nAdmin
+from mailflow.notify import NOTIFY_NAME, Notifier
 from mailflow.store import Store
 from mailflow.watchdog import FOLLOW_UP, GRACE, HEALTHY, WAITS, Watchdog
 from test_web import SETTINGS, FakeEngine
@@ -230,3 +232,69 @@ def test_setting_up_mailflow_errors_is_tried_again_when_n8n_refused_it_once(worl
     world.n8n.refuse.clear()
     world.round(NOW + 5 * MINUTE)
     assert errors["active"] and errors["settings"]["saveDataSuccessExecution"] == "all"
+
+
+# --- Telegram notices through MailFlow · Notify (notify.py), checked each round ---------------------
+
+
+HOUR = 3600
+
+
+class Told(World):
+    """With the notices: sales@ is a Gmail mailbox connected by signing in a month ago."""
+
+    def __init__(self, settings=SETTINGS):
+        super().__init__()
+        admin = 1
+        self.store.save_oauth("sales@", "gmail", "sales@example.com", "coll-sales", "cred-sales", "rep-sales", admin, NOW - 30 * 86400)
+        self.n8n.workflows["coll-sales"] = demo_n8n._collector("coll-sales", "sales@", {"id": "cred-sales", "name": "MailFlow · sales@"})
+        n8n = N8nAdmin(settings, transport=httpx.MockTransport(self.n8n))
+        self.dog = Watchdog(n8n, self.engine, self.store, lambda: self.now, Notifier(n8n, self.engine, self.store, settings, lambda: self.now))
+
+    def emailed(self, mailbox: str, at: float) -> None:
+        self.engine.rows.insert(0, {"mailbox": mailbox, "createdAt": iso(at), "received_at": iso(at)})
+
+    def texts(self) -> list[str]:
+        return [notice["text"] for notice in self.n8n.notices]
+
+
+def test_a_quiet_signed_in_mailbox_is_told_once_per_quiet_spell(world):
+    told = Told()
+    told.emailed("sales@", NOW - 80 * HOUR)
+    told.round()
+    assert told.texts() == ["MailFlow: No email for 80 hours from sales@. Its sign-in may have ended: press Reconnect in Settings → Mailboxes."]
+    assert (told.n8n.notices[0]["chat_id"], told.n8n.notices[0]["secret"]) == ("100200300", SETTINGS.reply_secret)  # the alerts' chat
+    told.round(NOW + HOUR)
+    assert len(told.texts()) == 1  # hello@ (IMAP) is quiet too, but a failed IMAP sign-in shows in n8n
+    told.emailed("sales@", NOW + 2 * HOUR)
+    told.round(NOW + 2 * HOUR)
+    told.round(NOW + 70 * HOUR)
+    assert len(told.texts()) == 1
+    told.round(NOW + 75 * HOUR)  # quiet again: a new spell
+    assert told.texts()[1].startswith("MailFlow: No email for 73 hours from sales@.")
+
+
+def test_without_telegram_alerts_nothing_is_published_or_sent(world):
+    told = Told()
+    for workflow in told.n8n.workflows.values():
+        for node in workflow["nodes"]:
+            if node["type"] == "n8n-nodes-base.telegram":
+                node["disabled"] = True  # as a fresh install leaves them
+    told.round()
+    assert told.n8n.notices == [] and NOTIFY_NAME not in {w["name"] for w in told.n8n.workflows.values()}
+    assert not any(path.startswith("/webhook") for _, path in told.n8n.calls)
+
+
+def test_the_microsoft_secret_notice_is_sent_at_most_once_a_day(world):
+    ends = dataclasses.replace(SETTINGS, microsoft_client_id="app-id", microsoft_client_secret="s", microsoft_client_secret_expires=date(2026, 12, 13))
+    told = Told(ends)
+    told.emailed("sales@", NOW)
+    told.round()  # 14:13 in Mbabane
+    told.round(NOW + 9 * HOUR)  # 23:13, the same day
+    assert told.texts() == [told.texts()[0]] and told.texts()[0].startswith("MailFlow: the Microsoft client secret. It ends in 10 days")
+    told.round(NOW + 10 * HOUR)  # 00:13 the next day
+    assert len(told.texts()) == 2 and "in 9 days" in told.texts()[1]
+    far = Told(dataclasses.replace(ends, microsoft_client_secret_expires=date(2027, 6, 30)))
+    far.emailed("sales@", NOW)
+    far.round()
+    assert far.texts() == []

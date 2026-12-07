@@ -69,11 +69,16 @@ failed and n8n's error message, not the emails, and n8n deletes them with the re
 | `sessions` | A SHA-256 hash of each session token, the user, and when it started and was last used |
 | `login_failures` | Failed sign-ins, keyed by the email typed and by the visitor's IP address |
 | `google_starts` | A Google sign-in in progress (state, PKCE verifier, nonce) |
+| `user_totp`, `recovery_codes` | For team members with two-step sign-in: the authenticator secret (sealed with `MAILFLOW_SECRET_KEY` when the server has one), the last code's time step, and SHA-256 hashes of their unused recovery codes |
+| `password_resets` | A SHA-256 hash of a password reset link sent by email, the user, and when it was sent |
+| `app_settings` | Small settings: which mailbox sends account emails, and the key sign-in challenges are signed with |
+| `contact_requests` | Only on a copy that sells hosting: what a visitor sent with the welcome page's contact form (name, email address, team size, message), when, and when an admin marked it handled. Admins read them in Settings → Requests |
 | `assignments` | Which team member has which email (by row id, not by content) |
 | `activity` | Who did what to an email and when: took it, replied, changed its status, corrected a label. The reply text itself is not kept here |
 | `mailboxes` | SMTP settings for replies, with the SMTP password sealed with `MAILFLOW_SECRET_KEY` (Fernet). A copy of the database alone does not reveal the password |
 | `n8n_backups` | Copies of the n8n workflows the app changed (the last 50). These hold settings such as the Telegram chat id, not email text |
 | `sorting` | The labels the AI sorts with (Settings → Labels): topics, kinds of sender and priority rules as the admins wrote them, and who changed them last. No email text |
+| `alerts_sent` | Which Telegram notices the app sent and when (a quiet mailbox's label, the Microsoft secret's), so each is sent once. No email text |
 | `collector_restarts` | When the app switched a stopped mailbox collector off and on again, and n8n's error if that failed. Kept 30 days. No email text |
 
 ### In the app's memory
@@ -103,7 +108,9 @@ does.
 | Sessions | 7 days at most; also ended after 12 hours without use, at sign-out, at a password change and when an account is disabled | The app (`auth.py`) |
 | Failed sign-ins | 24 hours | The app (`auth.py`, `_prune`) |
 | Google sign-ins in progress | 10 minutes | The app (`auth.py`) |
-| Team accounts | Until removed by hand. The page can disable an account but not delete it | — |
+| Password reset links | 30 minutes, until used, or until the password changes | The app (`auth.py`) |
+| Contact requests | 180 days from when they came, handled or not | The app (`store.py`, with the other old rows) |
+| Team accounts | Until an admin deletes them (Settings → Team → Delete, or `mailflow user delete` on the server) | An admin |
 | SMTP settings | Until an admin switches SMTP off for that mailbox | — |
 | n8n credentials | Until removed in n8n, or until an admin removes a mailbox the app made | — |
 | Backups of the server | As long as your backup keeps them | Your backup setup |
@@ -134,7 +141,7 @@ Which outside services see data depends on how MailFlow is set up.
 | Service | When | What it receives |
 |---|---|---|
 | The AI provider you choose | Only when you pick a hosted one under Settings → AI model: OpenRouter (which passes it to the model's maker), OpenAI, Anthropic, Google Gemini, Mistral (cloud), Groq, DeepSeek or xAI | For each email the rules do not catch: the sender's name and address, the subject and the first 4,000 characters of the body. With Mistral on your own server (Ollama) nothing leaves the server |
-| Telegram | When alerts are set up (Settings → Alerts) | For each High-priority email: the mailbox, the topic, the sender's name and address, the subject, the summary and the next step. For each workflow error: the workflow, the failing step and the error message |
+| Telegram | When alerts are set up (Settings → Alerts) | For each High-priority email: the mailbox, the topic, the sender's name and address, the subject, the summary and the next step. For each workflow error: the workflow, the failing step and the error message. From the app (MailFlow · Notify): a quiet mailbox's name, the Microsoft client secret's end day, and for each new contact request the visitor's name, email address and team size (not the message) |
 | Google | When "Continue with Google" is on | The sign-in of team members who use it. Google sends back their name, email address and account id |
 | Google, Microsoft or your mail host | Always, for the mailboxes you connect | They already hold the mail. MailFlow signs in to read it, and replies leave through Gmail or through the SMTP server you set up |
 | Cloudflare | Only where Cloudflare's proxy or a tunnel sits in front of the server (the owner's own copy does this; the hosting setup in [HOSTING.md](HOSTING.md) does not) | Cloudflare carries all page traffic, including email text shown on the page and sign-in details, and sees it unencrypted between its edge and the server |
@@ -145,7 +152,8 @@ in front of it.
 ## Security controls in short
 
 Passwords are scrypt-hashed and at least 12 characters long. Failed sign-ins lock an email after 5
-tries and an IP address after 20. Session cookies are HttpOnly, Secure and SameSite=Strict. Changes
+tries and an IP address after 20. Two-step sign-in (an authenticator app's codes) can be turned on
+by each person, or required for admins or everyone (`MAILFLOW_REQUIRE_2FA`). Session cookies are HttpOnly, Secure and SameSite=Strict. Changes
 must come from the site's own origin. The page runs under a strict Content Security Policy and
 shows email text only as text. The container runs read-only, as a non-root user, without Linux
 capabilities. The full list is in [app/README.md](../app/README.md#security).
@@ -172,9 +180,14 @@ capabilities. The full list is in [app/README.md](../app/README.md#security).
     app's `assignments` and `activity` rows for a deleted email hold no email content and go after
     120 days.
   - The original mail stays in your mailboxes. MailFlow does not touch it; deal with it there.
-- **Answer requests from your team members.** Their account is in the app's SQLite file. The page
-  can disable an account but not delete it; deleting one means editing the SQLite file on the
-  server.
+- **Answer requests from your team members.** An admin deletes an account in Settings → Team
+  (typing the person's name to confirm), or on the server with `mailflow user delete EMAIL`. That
+  removes the account row (email address, name, password hash, Google link), its sessions, failed
+  sign-ins, mailbox access, two-step sign-in and reset links. Emails the person held go back to the
+  queue. Their past lines in each email's activity stay, shown as "Former team member": the app
+  keeps no name, only that someone did it. An admin cannot delete their own account, and the last
+  active admin cannot be deleted. Server backups still hold the account until they expire; the
+  application log keeps the email address in lines about sign-ins and replies until it rotates.
 - **Limit who gets an account, and what they see.** Without a limit, everyone with an account sees
   every email (above); limit staff to their mailboxes in Settings → Team. Disable accounts when
   people leave.

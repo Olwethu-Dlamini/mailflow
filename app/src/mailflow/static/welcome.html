@@ -9,6 +9,7 @@
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
+<!--offer--><script src="/static/welcome.js" defer></script><!--/offer-->
 </head>
 <body class="welcome-page">
 <header class="wl-header">
@@ -154,6 +155,27 @@
           <a class="btn primary wl-big" href="mailto:{{contact}}?subject=MailFlow%20hosting">Ask for a copy</a>
         </li>
       </ul>
+      <form id="wl-contact" class="wl-contact" novalidate aria-labelledby="wl-contact-title">
+        <h3 id="wl-contact-title">Ask about hosting</h3>
+        <p>Tell us about your team; we answer by email. Or write to <a href="mailto:{{contact}}?subject=MailFlow%20hosting">{{contact}}</a>.</p>
+        <div class="wl-fields">
+          <label>Your name <input name="name" required maxlength="100" autocomplete="name"></label>
+          <label>Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+          <label>People who would use MailFlow
+            <select name="team_size" required>
+              <option value="1–5">1–5</option>
+              <option value="6–20">6–20</option>
+              <option value="21–50">21–50</option>
+              <option value="51+">51+</option>
+            </select>
+          </label>
+        </div>
+        <label>Message <textarea name="message" required maxlength="4000" rows="4" placeholder="Which mailboxes, which mail provider, anything we should know"></textarea></label>
+        <!-- Left empty by people (they never see it); bots fill it in. -->
+        <label class="wl-hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
+        <p class="wl-contact-said" role="status" hidden></p>
+        <button type="submit" class="btn primary wl-big">Send</button>
+      </form>
     </div>
   </section>
   <!--/offer-->

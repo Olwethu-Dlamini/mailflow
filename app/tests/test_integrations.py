@@ -9,7 +9,7 @@ import dataclasses
 import json
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from test_watchdog import trigger_failed
 from test_web import ORIGIN, PASSWORD, SETTINGS, FakeEngine
 
-from mailflow import auth, integrations, mailer
+from mailflow import auth, integrations, mailer, notify
 from mailflow.integrations import N8nAdmin
 from mailflow.store import Store
 from mailflow.watchdog import GRACE, Watchdog
@@ -583,6 +583,24 @@ def test_alerts_move_to_a_new_bot_and_chat_after_a_test_message(world):
     assert response.json()["chat_id"] == "-1001234"
 
 
+def test_saving_the_alerts_publishes_mailflow_notify_to_the_same_chat(world):
+    client, n8n, *_ = world
+    boss = client()
+
+    def notify_workflows():
+        return [w for w in n8n.workflows.values() if w["name"] == notify.NOTIFY_NAME]
+
+    assert boss.post("/api/integrations/alerts", json={"credential_id": "cred-tg", "chat_id": "-1001234"}, headers=H).status_code == 200
+    [made] = notify_workflows()
+    hook = next(n for n in made["nodes"] if n["type"] == "n8n-nodes-base.webhook")
+    assert made["active"] and hook["parameters"]["path"] == notify.NOTIFY_PATH
+    assert hook["credentials"]["httpHeaderAuth"]["id"] == "cred-secret"  # checks the app's secret, like MailFlow · Reply
+    assert boss.post("/api/integrations/alerts", json={"credential_id": "cred-tg", "chat_id": "-1009999"}, headers=H).status_code == 200
+    [moved] = notify_workflows()
+    telegram = next(n for n in moved["nodes"] if n["type"] == "n8n-nodes-base.telegram")
+    assert (moved["id"], telegram["parameters"]["chatId"], telegram["credentials"]["telegramApi"]["id"]) == (made["id"], "-1009999", "cred-tg")
+
+
 def test_alerts_changed_in_one_workflow_only_say_so(world):
     client, n8n, *_ = world
     n8n.refuse.add(("PUT", f"/workflows/{ERRORS_ID}"))
@@ -661,6 +679,37 @@ def test_a_quiet_mailbox_points_to_its_sign_in_unless_it_was_just_connected(worl
     boss.post("/api/integrations/mailboxes", json={**IMAP, "password": GOOD_PASSWORD, "label": "support@"}, headers=H)
     support = checks(boss, "Mailbox support@")["Collecting"]
     assert support["state"] == "ok" and "No email in the last 30 days" in support["detail"]
+
+
+def test_a_mailbox_quieter_than_expected_warns_and_a_signed_in_one_asks_for_reconnect(world):
+    client, n8n, engine, _ = world
+    boss = client()
+    engine.rows[1]["received_at"] = datetime.fromtimestamp(time.time() - 10 * 3600, UTC).isoformat()  # 22112002, 10 hours ago
+    assert checks(boss, "Mailbox 22112002")["Collecting"]["state"] == "ok"  # 72 hours by default
+    assert boss.put("/api/integrations/mailboxes/22112002/expect", json={"hours": 6}, headers=H).json()["expect_hours"] == 6
+    assert mailbox(boss.get("/api/integrations").json(), "22112002")["expect_hours"] == 6
+    quiet = checks(boss, "Mailbox 22112002")["Collecting"]
+    assert quiet["state"] == "warn" and quiet["detail"].startswith("On, but quiet.")  # IMAP: no talk of signing in again
+    for node in n8n.workflows["coll-221"]["nodes"]:  # the same mailbox, read by a Gmail sign-in
+        if node["type"] == integrations.IMAP_TRIGGER:
+            node["type"] = integrations.GMAIL_TRIGGER
+    signed_in = checks(boss, "Mailbox 22112002")["Collecting"]
+    assert signed_in["state"] == "warn" and signed_in["fix"] == "signin"
+    assert signed_in["detail"] == "No email for 10 hours: the sign-in may have ended, press Reconnect."
+    assert boss.put("/api/integrations/mailboxes/22112002/expect", json={"hours": 0}, headers=H).status_code == 400
+    assert client("staff").put("/api/integrations/mailboxes/22112002/expect", json={"hours": 6}, headers=H).status_code == 403
+
+
+@pytest.mark.parametrize(("left", "state", "words"), [
+    (60, "ok", "Valid until 05 February 2027."),
+    (30, "warn", "It ends in 30 days (06 January 2027)."),
+    (0, "warn", "It ends today (07 December 2026)."),
+    (-1, "fail", "It ended on 06 December 2026"),
+])
+def test_the_microsoft_client_secret_warns_before_it_ends(left, state, words):
+    today = date(2026, 12, 7)
+    got, detail = notify.secret_check(today + timedelta(days=left), today)
+    assert got == state and detail.startswith(words)
 
 
 def test_the_status_check_tries_the_saved_smtp_sign_in(world, monkeypatch):

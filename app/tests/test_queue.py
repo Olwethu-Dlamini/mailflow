@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mailflow.queue import build, with_priority
+from mailflow.queue import build, page, summarize, with_priority
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
@@ -137,3 +137,42 @@ def test_items_never_carry_the_body():
     inbox = build([row(1)], "all", "", "", "", NOW)
     assert inbox["items"][0]["subject"] == "subject 1"
     assert "body" not in inbox["items"][0]
+
+
+def test_paging_hands_out_every_email_once_in_order_while_new_ones_arrive():
+    rows = [row(i, priority=("High", "Medium", "Low")[i % 3], hours_ago=float(i)) for i in range(1, 26)]
+    first = page(rows, "reply", "", "", "", NOW, limit=10)
+    assert (len(first["items"]), first["matched"]) == (10, 25)
+    # Between pages: a new High email (it sorts above the cursor) and an old Low one (below it) arrive.
+    rows += [row(100, priority="High", hours_ago=0.1), row(101, priority="Low", hours_ago=99.0)]
+    second = page(rows, "reply", "", "", "", NOW, after=first["next"], limit=10)
+    third = page(rows, "reply", "", "", "", NOW, after=second["next"], limit=10)
+    assert third["next"] is None
+    handed_out = ids(first) + ids(second) + ids(third)
+    now_whole = ids(build(rows, "reply", "", "", "", NOW, limit=1000))
+    # In order, none twice, the one below the cursor included; the one above it comes with the next
+    # refresh of the top of the list.
+    assert handed_out == [i for i in now_whole if i != 100]
+    assert 101 in handed_out
+
+
+def test_a_search_covers_every_email_of_the_view_not_only_the_first_page():
+    rows = [row(i, hours_ago=float(i), subject=f"subject {i}") for i in range(1, 251)]
+    rows.append(row(999, hours_ago=300.0, subject="Visa letter for Lindiwe"))
+    found = page(rows, "all", "", "", "", NOW, q="visa LINDIWE", limit=100)
+    assert (ids(found), found["matched"], found["next"]) == ([999], 1, None)
+    assert page(rows, "all", "", "", "", NOW, q="visa nobody")["items"] == []
+
+
+def test_a_cursor_that_is_not_one_is_refused():
+    with pytest.raises(ValueError):
+        page([row(1)], "all", "", "", "", NOW, after="0_x_1")
+
+
+def test_the_summary_counts_every_row_whatever_page_is_shown():
+    rows = [row(i, priority="High" if i % 2 else "Low", status="done" if i % 5 == 0 else "open") for i in range(1, 301)]
+    summary = summarize(rows).json({}, None)
+    assert summary["total"] == 300
+    assert summary["counts"]["done"] == 60
+    assert summary["counts"]["high"] == sum(1 for i in range(1, 301) if i % 2 and i % 5)
+    assert summary["counts"]["all"] == 300

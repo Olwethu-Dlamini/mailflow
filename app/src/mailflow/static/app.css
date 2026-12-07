@@ -193,7 +193,9 @@ body.app { flex-direction: row; background: var(--canvas); }
 }
 /* rows out of sight are not laid out or painted until they scroll near */
 .item { content-visibility: auto; contain-intrinsic-size: auto 96px; }
-.more { height: 1px; }
+/* the end of the rows shown: scrolling near it shows the next ones; the button does it by hand */
+.more { display: flex; justify-content: center; padding: 14px 16px 20px; }
+.more[hidden] { display: none; }
 .item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; }
 .item.High::before { background: var(--red); }
 .item:hover { background: var(--hover); }
@@ -400,6 +402,12 @@ dialog.narrow { max-width: min(560px, 94vw); }
 .notice.ok { background: var(--green-soft); }
 .fine { margin: 24px 0 0; color: var(--faint); font-size: 12px; line-height: 1.5; text-align: center; }
 .fine a { color: inherit; }
+.fine + .fine { margin-top: 10px; }
+.link-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+/* Two-step sign-in: the QR code stays black on white in both themes, so every phone reads it. */
+.qr { display: block; width: 185px; height: 185px; margin: 4px auto 12px; border-radius: var(--radius); background: #fff; }
+code.secret { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; user-select: all; }
+.recovery-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 12px 0 18px; padding: 12px 12px 12px 34px; border: 1px solid var(--line); border-radius: var(--radius); font-family: ui-monospace, monospace; font-size: 13px; }
 @media (max-width: 900px) {
   .auth { grid-template-columns: 1fr; }
   .auth-pitch { display: none; }
@@ -495,6 +503,22 @@ dialog.narrow { max-width: min(560px, 94vw); }
 .wl-ticks { margin: 0 0 6px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 15px; }
 .wl-ticks li { padding-left: 22px; position: relative; }
 .wl-ticks li::before { content: ""; position: absolute; left: 2px; top: .45em; width: 10px; height: 6px; border-left: 2px solid var(--text); border-bottom: 2px solid var(--text); transform: rotate(-45deg); }
+/* the contact form under the plans (welcome.js) */
+.wl-contact { max-width: 900px; margin-top: 20px; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.wl-contact > p { margin-bottom: 18px; }
+.wl-contact a { color: var(--text); }
+.wl-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
+.wl-contact label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.wl-contact input, .wl-contact select, .wl-contact textarea {
+  font: inherit; width: 100%; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--bg); color: var(--text); transition: border-color .12s, box-shadow .12s;
+}
+.wl-contact input, .wl-contact select { height: 40px; padding-block: 0; }
+.wl-contact textarea { resize: vertical; line-height: 1.45; }
+.wl-contact :is(input, select, textarea):focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wl-contact .wl-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.wl-contact-said { margin: 0 0 14px !important; color: var(--red) !important; }
+.wl-contact-said.ok { color: var(--green) !important; }
 .wl-footer { border-top: 1px solid var(--line); background: var(--bg); font-size: 14px; }
 .wl-footer a { color: var(--text); }
 .wl-foot-links { display: flex; gap: 20px; }
@@ -522,7 +546,7 @@ dialog.narrow { max-width: min(560px, 94vw); }
   .wl-section { padding: 56px 0; }
   .wl-queue-row { grid-template-columns: 70px minmax(0, 1fr) 44px; }
   .wl-queue-row .wl-topic { display: none; }
-  .wl-steps, .wl-grid, .wl-plans { grid-template-columns: 1fr; }
+  .wl-steps, .wl-grid, .wl-plans, .wl-fields { grid-template-columns: 1fr; }
   .wl-steps li, .wl-steps li + li { padding-left: 0; border-left: 0; }
 }
 
@@ -565,6 +589,14 @@ body.settings-open .panes { display: none; }
 .set-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 220px) auto; align-items: center; gap: 14px; padding: 12px 14px; }
 .set-row + .set-row { border-top: 1px solid var(--line); }
 .set-row.disabled > :not(.row-actions) { opacity: .55; }
+.row-actions select.expect { width: auto; padding-right: 6px; font: inherit; font-size: 12.5px; }
+/* Settings → Requests: what came in with the welcome page's contact form */
+.request { padding: 12px 14px; }
+.request + .request { border-top: 1px solid var(--line); }
+.request.handled > * { opacity: .6; }
+.request-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.request-head a { color: var(--text); }
+.request-message { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 .set-row-main { display: flex; flex-direction: column; min-width: 0; line-height: 1.4; }
 .set-row-main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-row-main .muted { font-size: 12.5px; }

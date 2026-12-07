@@ -144,7 +144,7 @@ def test_pick_a_cloud_model_from_the_list_with_a_checked_key(page):
 def test_add_a_person_and_disable_them(page):
     sign_in(page)
     open_settings(page, "Team")
-    form = page.locator(".set-card form")
+    form = page.locator("form[aria-label='Add a person']")
     form.locator("input[name=name]").fill("Ayanda Mokoena")
     form.locator("input[name=email]").fill("ayanda@mailflow.example")
     form.locator("input[name=password]").fill("a first password 123")

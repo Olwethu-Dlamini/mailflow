@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from . import integrations as ig
 from .integrations import IntegrationError, N8nAdmin
 from .n8n import Engine, EngineDown
+from .notify import Notifier
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -87,8 +88,9 @@ def is_collector(workflow: dict) -> bool:
 
 
 class Watchdog:
-    def __init__(self, n8n: N8nAdmin, engine: Engine, store: Store, clock: Callable[[], float] = time.time):
+    def __init__(self, n8n: N8nAdmin, engine: Engine, store: Store, clock: Callable[[], float] = time.time, notifier: Notifier | None = None):
         self._n8n, self._engine, self._store, self._clock = n8n, engine, store, clock
+        self._notifier = notifier  # its Telegram notices (quiet signed-in mailboxes, the Microsoft secret) are checked each round
         self._tries: dict[str, _Tries] = {}
         self._down = False
         self._errors_set_up = False  # MailFlow · Errors was looked at once since the app started
@@ -135,6 +137,8 @@ class Watchdog:
         for workflow in filter(is_collector, workflows):
             label = (process and ig.collector_label(workflow, process["id"])) or made.get(workflow["id"])
             await self._look_after(workflow, label, failures.get(workflow["id"]), newest.get(label) if label else None)
+        if self._notifier:
+            await self._notifier.check()
 
     async def _look_after(self, workflow: dict, label: str | None, failure: Failure | None, emailed: float | None) -> None:
         workflow_id, now = workflow["id"], self._clock()

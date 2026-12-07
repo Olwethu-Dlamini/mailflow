@@ -177,6 +177,44 @@ def test_email_text_with_html_is_shown_as_text(html_email, page):
     assert page.evaluate("() => window.pwned") is None
 
 
+@pytest.fixture
+def long_list(monkeypatch):
+    """150 more emails, done and older than the made-up ones, in place before the app starts: Everything
+    then holds more than one page (the server sends 100 at a time)."""
+    base = conftest.ORIGINAL_ROWS[0]
+    extra = [
+        {**base, "id": 1000 + i, "message_id": f"<old-{i}@mailflow.example>", "subject": f"Old email {i}",
+         "body": f"The whole text of old email {i}. " * 40, "received_at": demo_server.ago(400 + i), "status": "done", "needs_reply": False}
+        for i in range(150)
+    ]
+    monkeypatch.setattr(conftest, "ORIGINAL_ROWS", conftest.ORIGINAL_ROWS + extra)
+    return extra
+
+
+def test_a_long_list_loads_page_by_page_searches_all_of_it_and_opens_with_the_full_text(long_list, page):
+    sign_in(page)
+    page.goto("/?view=all")
+    page.wait_for_selector("#list .item")
+    total = len(conftest.ORIGINAL_ROWS)
+    assert page.locator(".list-title-row .count").text_content() == str(total)
+    assert page.locator("#list .item").count() < total
+
+    # A search finds an email the page has not loaded yet: the server searches the whole view.
+    page.fill("#search", "old email 149")
+    page.wait_for_function("() => [...document.querySelectorAll('#list .item .subject')].map((s) => s.textContent).join() === 'Old email 149'")
+    page.fill("#search", "")
+
+    while (shown := page.locator("#list .item").count()) < total:
+        page.locator("#list .more-btn").click()
+        page.wait_for_function("(n) => document.querySelectorAll('#list .item').length > n", arg=shown)
+    assert page.locator("#list .more").is_hidden()
+    assert subjects(page)[-1] == "Old email 149"  # Everything: newest first
+
+    page.locator("#list .item").last.click()
+    page.wait_for_selector(".message .body:not(.loading)")
+    assert page.locator(".message .body").text_content() == long_list[-1]["body"]
+
+
 def test_signed_out_visitors_see_how_it_works_and_can_sign_in(page):
     page.goto("/")
     assert page.locator("h1").text_content() == "Every mailbox.One calm queue."

@@ -14,7 +14,8 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -22,10 +23,11 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from . import integrations as ig
-from . import mailer, sorting
+from . import mailer, notify, sorting
 from .integrations import IntegrationError, N8nAdmin
 from .mailer import Smtp
 from .n8n import Engine, EngineDown
+from .notify import QUIET_HOURS
 from .oauth import Connected, MailboxSignIn
 from .store import OAUTH_KINDS, Store, User
 from .vault import Vault, VaultLocked
@@ -36,7 +38,7 @@ log = logging.getLogger(__name__)
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
 MODEL = re.compile(r"[\w.:/@-]{1,100}")
 MAX_SINCE_DAYS = 30
-QUIET_DAYS = 3  # a collecting mailbox with no email for this long gets a warning in the status check
+MAX_EXPECT_HOURS = 30 * 24  # the emails table holds 30 days: a longer quiet cannot be seen
 AI_SAMPLE = 50  # the status check looks at this many newest emails for ones the AI could not sort
 AI_UNSORTED_SHARE = 0.2
 RESTART_SHOWN = 86400  # seconds a restart by the watchdog is shown in Settings
@@ -87,6 +89,10 @@ class AlertsChoice(BaseModel):
     token: str = ""
 
 
+class Expect(BaseModel):
+    hours: int | None  # an email at least every this many hours; None: QUIET_HOURS
+
+
 def _host(host: str, port: int) -> str:
     host = host.strip()
     if not HOST.fullmatch(host) or not 0 < port < 65536:
@@ -108,13 +114,6 @@ def _smtp_public(saved: dict | None) -> dict | None:
 
 def _imap_json(host: str, port: int, user: str) -> str:
     return json.dumps({"host": host, "port": port, "user": user})
-
-
-def _received(row: dict) -> float | None:
-    try:
-        return datetime.fromisoformat(str(row.get("received_at"))).timestamp()
-    except ValueError:
-        return None
 
 
 def _ago(seconds: float) -> str:
@@ -265,10 +264,11 @@ def add_routes(
     watchdog: Watchdog,
     time_zone: str,
     sign_in: MailboxSignIn | None = None,
+    microsoft_secret_expires: date | None = None,
 ) -> None:
     """Add the /api/integrations routes; `reply_mailboxes` are those n8n's Reply workflow answers,
     `sign_in` the providers mailboxes can be connected through by signing in (None: none), `time_zone`
-    the one times are written in."""
+    the one times are written in, `microsoft_secret_expires` the day the Microsoft client secret ends."""
     catalogue = ig.ModelCatalogue(outside)
     zone = ZoneInfo(time_zone)
 
@@ -313,6 +313,7 @@ def add_routes(
             # Only what the app made can be removed from here; hand-made ones are paused at most.
             "managed": bool(saved and workflow and saved.get("workflow_id") == workflow["id"]),
             "last_email": last_email,
+            "expect_hours": store.expected_hours().get(label, QUIET_HOURS),  # the status check warns when quieter for longer
             "imap": json.loads(saved["imap"]) if saved and saved.get("imap") else None,
             "smtp": smtp,
             "replies": _replies(label, saved, smtp),
@@ -500,6 +501,15 @@ def add_routes(
         log.info("%s removed the mailbox %s", admin.email, label)
         return {"ok": True}
 
+    @app.put("/api/integrations/mailboxes/{label}/expect")
+    def set_expect(label: str, body: Expect, admin: Annotated[User, Depends(admin_user)]):
+        """How often an email is expected from the mailbox; the status check warns when it is quieter for longer."""
+        if body.hours is not None and not 1 <= body.hours <= MAX_EXPECT_HOURS:
+            raise IntegrationError(f"Expect an email at least every 1 to {MAX_EXPECT_HOURS} hours.")
+        store.set_expected_hours(label, None if body.hours == QUIET_HOURS else body.hours)
+        log.info("%s expects an email from %s at least every %s hours", admin.email, label, body.hours or QUIET_HOURS)
+        return {"label": label, "expect_hours": body.hours or QUIET_HOURS}
+
     # replies over SMTP
 
     @app.put("/api/integrations/mailboxes/{label}/smtp")
@@ -683,6 +693,10 @@ def add_routes(
                 ) from error
             raise
         log.info("%s sent the alerts to Telegram chat %s", admin.email, chat_id)
+        try:  # the app's own notices (notify.py) go to the same chat; the watchdog tries again each round
+            await notify.publish(n8n, store, admin.id, clock())
+        except IntegrationError as error:
+            log.warning("%s could not be set up: %s", notify.NOTIFY_NAME, error)
         return ig.current_alerts(changed)
 
     # one check of everything, for the Status tab
@@ -702,12 +716,15 @@ def add_routes(
             add("Server", "ok" if vault.ready else "warn", "Secret key",
                 "Set: SMTP passwords are kept encrypted." if vault.ready
                 else "MAILFLOW_SECRET_KEY is not set, so SMTP replies cannot be saved. The deploy script makes one.")
+            if microsoft_secret_expires:
+                state, detail = notify.secret_check(microsoft_secret_expires, datetime.fromtimestamp(now, zone).date())
+                add("Server", state, "Microsoft client secret", detail)
             return {"checks": checks, "at": datetime.fromtimestamp(now, UTC).isoformat()}
 
         rows: list[dict] | None = None
         try:
             rows = await engine.fresh_rows()  # not the page's cached copy: the table as it is now
-            add("n8n", "ok", "Emails table", f"MailFlow reads the emails from n8n: {len(rows)} in the last 30 days.")
+            add("n8n", "warn" if engine.capped else "ok", "Emails table", f"MailFlow lists the newest {len(rows)} emails; older ones of the last 30 days are beyond the row cap (MAILFLOW_ROW_CAP in the server's .env)." if engine.capped else f"MailFlow reads the emails from n8n: {len(rows)} in the last 30 days.")
         except EngineDown as error:
             add("n8n", "fail", "Emails table",
                 f"MailFlow cannot read the emails ({error}). Check N8N_URL, N8N_API_KEY and N8N_TABLE_ID in the server's .env.")
@@ -719,11 +736,7 @@ def add_routes(
             return done()
         add("n8n", "ok", "n8n API key", "MailFlow can read and change the workflows and saved logins.")
 
-        newest: dict[str, float] = {}
-        for row in rows or []:  # newest first
-            received = _received(row)
-            if received is not None:
-                newest.setdefault(str(row.get("mailbox") or ""), received)
+        newest = notify.newest_emails(rows or [])
         named = {w.get("name"): w for w in workflows}
         by_id = {w.get("id"): w for w in workflows}
         reply = named.get(ig.REPLY_NAME)
@@ -739,6 +752,7 @@ def add_routes(
                 return str(error)
             return None
 
+        expected = store.expected_hours()
         labels = sorted(set(found) | set(smtp_labels))
         smtp_errors = dict(zip(smtp_labels, await asyncio.gather(*(smtp_check(label) for label in smtp_labels)), strict=True))
         for label in labels:
@@ -746,24 +760,27 @@ def add_routes(
             workflow = found.get(label)
             last = newest.get(label)
             seen = f"Last email {_ago(now - last)}." if last else "No email in the last 30 days."
-            # Set up or changed in the last few days: no email yet is no sign of trouble.
-            changed_at = (store.mailbox(label) or {}).get("updated_at") or 0.0
-            quiet = (last is None or now - last > QUIET_DAYS * 86400) and now - changed_at > QUIET_DAYS * 86400
+            saved = store.mailbox(label) or {}
+            signed_in = (saved.get("kind") or ig.collector_kind(workflow or {})) in OAUTH_KINDS
+            # Quieter than the admin expects (QUIET_HOURS unless set); set up or changed since: no sign of trouble yet.
+            quiet = notify.quiet(last, saved.get("updated_at") or 0.0, expected.get(label, QUIET_HOURS), now)
             stopped, restarted = _watched(workflow)
             if stopped:
-                advice = "Reconnect it if its sign-in has ended." if ig.collector_kind(workflow) in OAUTH_KINDS else "Check its sign-in and mail server."
+                advice = "Reconnect it if its sign-in has ended." if signed_in else "Check its sign-in and mail server."
                 add(area, "fail", "Collecting", f"Not collecting: n8n cannot start it ({stopped}). {advice} MailFlow keeps trying.", "signin", label)
             elif workflow is None:
                 add(area, "warn", "Collecting", "No collector in n8n: no email from it comes in.", "mailboxes")
             elif not workflow.get("active"):
                 add(area, "warn", "Collecting", f"Paused: no new email is collected. {seen}", "mailboxes")
+            elif rows is not None and quiet and signed_in:
+                # A sign-in Google or Microsoft ended (a password change, revoked access) stops the collector without an error.
+                add(area, "warn", "Collecting", f"{notify.silence(last, now)}: the sign-in may have ended, press Reconnect.", "signin", label)
             elif rows is not None and quiet:
                 add(area, "warn", "Collecting", f"On, but quiet. {seen} If mail did arrive, check its sign-in.", "signin", label)
             else:
                 add(area, "ok", "Collecting", f"On. {seen}" if rows is not None else "On.")
             if restarted and not stopped:
                 add(area, "info", "Restarted", f"Restarted {datetime.fromtimestamp(restarted, zone):%H:%M} after its connection dropped.", None, label)
-            saved = store.mailbox(label) or {}
             if saved.get("kind") in OAUTH_KINDS:
                 own = by_id.get(saved.get("reply_workflow_id"))
                 ok = bool(own and own.get("active"))
