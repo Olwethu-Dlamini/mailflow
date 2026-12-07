@@ -367,6 +367,14 @@ def scenes_for(page, rec):
         await rec.click(use)
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('The next emails')")
 
+    async def labels_():
+        await to_settings("Labels")
+        await page.wait_for_selector(".labels-form")
+        await rec.point(L(".preset-row"), pause=1.2)
+        await rec.point(L(".labels-form .label-row").first, pause=1.0)
+        await rec.point(L(".labels-form .label-row").nth(2), pause=0.8)
+        await rec.point(L(".set-card[aria-label='Priority']"), pause=1.2)
+
     async def alerts():
         await to_settings("Alerts")
         await rec.point(L(".set-card"), pause=0.4)
@@ -425,7 +433,7 @@ def scenes_for(page, rec):
     return {
         "intro": intro, "theme": theme, "signin": signin, "queue": queue, "urgency": urgency, "open": open_, "correct": correct,
         "take": take, "reply": reply, "assign": assign, "views": views, "keys": keys, "filter": filter_, "health": health,
-        "boxes": boxes, "add": add, "added": added, "replies": replies, "ai": ai, "back": back, "alerts": alerts, "team": team,
+        "boxes": boxes, "add": add, "added": added, "replies": replies, "ai": ai, "back": back, "labels": labels_, "alerts": alerts, "team": team,
         "close": close,
         "t-intro": t_intro, "t-queue": t_queue, "t-take": t_take, "t-add": t_add, "t-ai": t_ai, "t-team": t_team,
         "t-close": t_close,
