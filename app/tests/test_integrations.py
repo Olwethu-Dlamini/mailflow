@@ -387,12 +387,14 @@ def test_switching_the_ai_to_a_cloud_provider_and_back(world):
     back = boss.post("/api/integrations/ai", json={"provider": "ollama", "model": "mistral:latest", "credential_id": "cred-ollama"}, headers=H)
     assert back.json() == {"provider": "ollama", "model": "mistral:latest", "credential": "Ollama (local)"}
     assert boss.get("/api/integrations").json()["ai"]["provider"] == "ollama"
+    node = next(n for n in n8n.workflows[PROCESS_ID]["nodes"] if n["name"] == "AI model")
+    assert node["parameters"] == {"model": "mistral:latest", "options": {"temperature": 0, "keepAlive": "-1m"}}  # kept loaded
 
 
 LOCATOR = {"__rl": True, "mode": "id"}
 # provider → the node n8n 2.47.7 takes: type, typeVersion, model field and value, options, credential type
 NODES = {
-    "ollama": ("lmChatOllama", 1, "model", "mistral:latest", {"temperature": 0}, "ollamaApi"),
+    "ollama": ("lmChatOllama", 1, "model", "mistral:latest", {"temperature": 0, "keepAlive": "-1m"}, "ollamaApi"),
     "openrouter": ("lmChatOpenRouter", 1, "model", "openai/gpt-6-luna", {}, "openRouterApi"),
     "openai": ("lmChatOpenAi", 1.2, "model", {**LOCATOR, "value": "gpt-6-luna"}, {}, "openAiApi"),
     "anthropic": ("lmChatAnthropic", 1.6, "model", {**LOCATOR, "value": "claude-haiku-5-5"}, {"temperature": 0}, "anthropicApi"),

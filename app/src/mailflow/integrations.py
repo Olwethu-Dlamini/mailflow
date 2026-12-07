@@ -102,6 +102,7 @@ class Provider:
     catalogue: str | None = None  # its models' id prefix in OpenRouter's list ("" for all); None: not there
     aliases: dict = field(default_factory=dict)  # OpenRouter id (without the prefix) → the provider's own
     dashes: bool = False  # the provider writes OpenRouter's "4.5" as "4-5"
+    options: dict = field(default_factory=dict)  # the node's further options
 
     @property
     def model(self) -> str:
@@ -125,7 +126,7 @@ class Provider:
             "typeVersion": self.version,
             "parameters": {
                 self.model_field: {"__rl": True, "mode": "id", "value": value} if self.locator else value,
-                "options": {"temperature": 0} if self.temperature else {},
+                "options": {**({"temperature": 0} if self.temperature else {}), **self.options},
             },
             "credentials": {self.credential_type: {"id": credential["id"], "name": credential["name"]}},
         }
@@ -147,6 +148,9 @@ PROVIDERS = {
     "ollama": Provider(
         "Mistral on your own server (Ollama)", "local", "Runs on your own server: no email leaves it.",
         LANGCHAIN + "lmChatOllama", 1, "ollamaApi", ("mistral:latest",),
+        # Kept loaded: Ollama unloads a model after a few idle minutes, and loading it again took 39 s of each
+        # email on a 4-core server; loaded, it reuses the instructions it read before (102 s → 25 s an email).
+        options={"keepAlive": "-1m"},
     ),
     "openrouter": Provider(
         "OpenRouter", "router", "One key for hundreds of models from every major AI company.",

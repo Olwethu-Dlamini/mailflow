@@ -63,7 +63,6 @@ the mail settings in Outlook or a phone usually show the server (imap.… or pop
 
 | Change | Why | When |
 |---|---|---|
-| `OLLAMA_KEEP_ALIVE=30m` in `/opt/automation/.env`, then `sudo bash deploy.sh` | Mistral stays loaded between emails (saves ~70 s each after a quiet gap) | Before go-live |
 | `N8N_DATA_TABLES_MAX_SIZE_BYTES=1073741824` (1 GiB) | Room for 90 days of mail at up to 1,000 a day | Once real volume is known |
 | The MailFlow web app on `ai`: `/opt/mailflow`, `.env`, `docker compose up -d --build` ([app/README.md](../app/README.md)) | The page staff work in | 2026-11-19 |
 | `mailflow.22112002.xyz` on srv1: DNS route, tunnel ingress line, Caddy block to `10.0.0.31:3100` | Publishes the web app through Cloudflare | 2026-11-19 |
