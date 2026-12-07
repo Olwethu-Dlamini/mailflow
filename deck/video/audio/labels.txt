@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Under Labels, admins decide what the AI may call each email: the topics, who sent it, and when it is High, Medium or Low. Start from a ready set, for a support desk, an office or a hackathon, change any rule in plain words, and save. New emails are sorted with the new labels.

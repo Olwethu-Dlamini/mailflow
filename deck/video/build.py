@@ -90,7 +90,8 @@ graph = ";".join([
     f"apad,atrim=duration={TITLE + main_len + END:.3f},loudnorm=I=-16:TP=-1.5[a]",
 ])
 cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *inputs, "-filter_complex", graph,
-       "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p",
+       # Two encoder threads: the same file, but within about 1 GB of memory (the laptop has no swap).
+       "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-threads", "2", "-pix_fmt", "yuv420p",
        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(OUT)]
 subprocess.run(cmd, cwd=HERE, check=True)
 print(OUT, f"{TITLE + main_len + END:.1f}s")

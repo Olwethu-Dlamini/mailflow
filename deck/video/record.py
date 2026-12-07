@@ -174,13 +174,13 @@ def scenes_for(page, rec):
         await wait(0.4)
         if not good_password_only:
             await rec.type(form.locator("input[name=password]"), "wrong password", 30)
-            await rec.click(form.get_by_role("button", name="Connect"))
+            await rec.click(form.get_by_role("button", name="Connect", exact=True))  # not "Connect Google"
             await page.wait_for_selector(".set-panel .error:not([hidden])")
             await wait(1.5)
             await rec.point(form.locator(".error"))
             return
         await rec.type(form.locator("input[name=password]"), demo_n8n.GOOD_PASSWORD, 30)
-        await rec.click(form.get_by_role("button", name="Connect"))
+        await rec.click(form.get_by_role("button", name="Connect", exact=True))
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('support@ is connected')")
 
     async def model_list():
@@ -214,9 +214,10 @@ def scenes_for(page, rec):
     async def signin():
         await rec.click(L(".wl-header a.btn.primary"))
         await page.wait_for_url("**/login")
-        await rec.type(L("input[name=email]"), ADMIN, 28)
-        await rec.type(L("input[name=password]"), PASSWORD, 28)
-        await rec.click(L("button[type=submit]"))
+        login = L("#login-form")  # the sign-in page also holds the forgot-password and reset forms
+        await rec.type(login.locator("input[name=email]"), ADMIN, 28)
+        await rec.type(login.locator("input[name=password]"), PASSWORD, 28)
+        await rec.click(login.locator("button[type=submit]"))
         await page.wait_for_selector(".item")
 
     async def queue():
@@ -337,7 +338,7 @@ def scenes_for(page, rec):
         password = form.locator("input[name=password]")
         await password.fill("")
         await rec.type(password, demo_n8n.GOOD_PASSWORD, 30)
-        await rec.click(form.get_by_role("button", name="Connect"))
+        await rec.click(form.get_by_role("button", name="Connect", exact=True))
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('support@ is connected')")
         await wait(0.6)
         row = L(".set-row", has=L(".mailbox-name", has_text="support@"))
@@ -465,9 +466,9 @@ async def main(video: str):
         page.on("pageerror", lambda e: errors.append(str(e)))
         if video == "teaser":  # the teaser opens in the queue: sign in off camera
             await page.goto("/login")
-            await page.fill("input[name=email]", ADMIN)
-            await page.fill("input[name=password]", PASSWORD)
-            await page.click("button[type=submit]")
+            await page.fill("#login-form input[name=email]", ADMIN)
+            await page.fill("#login-form input[name=password]", PASSWORD)
+            await page.click("#login-form button[type=submit]")
             await page.wait_for_selector(".item")
         else:
             await page.goto("/")

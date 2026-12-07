@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:08,369
+Under Labels, admins decide what the AI may call each email: the topics, who sent it, and when it is High, Medium or Low.
+
+2
+00:00:08,319 --> 00:00:15,566
+Start from a ready set, for a support desk, an office or a hackathon, change any rule in plain words, and save.
+
+3
+00:00:15,566 --> 00:00:17,958
+New emails are sorted with the new labels.
+
