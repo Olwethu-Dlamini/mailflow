@@ -9,6 +9,7 @@ import base64
 import dataclasses
 import hashlib
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -320,7 +321,8 @@ def test_connecting_google_makes_the_credential_a_collector_and_a_reply_workflow
     # Collect from 7 days back: the trigger's cursor starts at midnight UTC a week ago, in seconds.
     assert collector["staticData"] == {"node:New support@ email": {"New support@ email": {"lastTimeChecked": int(NOW // 86400 * 86400 - 7 * 86400)}}}
     shape = {f["name"]: f["value"] for f in collector["nodes"][1]["parameters"]["assignments"]["assignments"]}
-    assert shape["source"] == "gmail" and shape["mailbox"] == "support@" and "$json.messageId" in shape["message_id"]
+    # read from the trigger's item: the attachment names node sits between it and the shape
+    assert shape["source"] == "gmail" and shape["mailbox"] == "support@" and "$('New support@ email').item.json.messageId" in shape["message_id"]
     assert integrations.collector_label(collector, demo_n8n.PROCESS_ID) == "support@"
 
     reply = named(n8n, "MailFlow · Reply from support@")
@@ -362,7 +364,8 @@ def test_connecting_microsoft_makes_an_outlook_collector_and_a_graph_reply_with_
     assert "internetMessageId" in trigger["parameters"]["fields"] and trigger["parameters"]["filters"] == {"foldersToInclude": ["inbox"]}
     assert collector["staticData"] == {"node:New help@ email": {"lastTimeChecked": "2027-01-15T00:00:00Z"}}
     shape = {f["name"]: f["value"] for f in collector["nodes"][1]["parameters"]["assignments"]["assignments"]}
-    assert shape["source"] == "outlook" and "$json.internetMessageId" in shape["message_id"] and "emailAddress.address" in shape["from_address"]
+    assert shape["source"] == "outlook" and "$('New help@ email').item.json.internetMessageId" in shape["message_id"]
+    assert "emailAddress.address" in shape["from_address"]
     assert integrations.collector_label(collector, demo_n8n.PROCESS_ID) == "help@"
 
     nodes = {n["name"]: n for n in named(n8n, "MailFlow · Reply from help@")["nodes"]}
@@ -562,3 +565,18 @@ def test_a_signed_in_mailbox_takes_no_imap_password_and_no_smtp(world):
     assert response.status_code == 400 and "use Reconnect" in response.json()["error"]
     smtp = {"host": "smtp.example.com", "port": 587, "security": "starttls", "user": "u", "password": "p", "from_address": "support@example.com"}
     assert boss.put("/api/integrations/mailboxes/support@/smtp", json=smtp, headers=H).status_code == 400
+
+
+def test_a_database_from_before_shared_mailboxes_keeps_a_shared_connect_for_its_callback(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.execute(  # mailbox_starts as version 1.2 made it, without the shared column
+        "CREATE TABLE mailbox_starts (state_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL, nonce TEXT NOT NULL, provider TEXT NOT NULL,"
+        " label TEXT NOT NULL, since_days INTEGER NOT NULL, reconnect INTEGER NOT NULL, admin_id INTEGER NOT NULL, created_at REAL NOT NULL)")
+    old.commit()
+    old.close()
+    store = Store(path)
+    start = {"verifier": "v", "nonce": "n", "provider": "microsoft", "label": "desk@", "since_days": 0, "reconnect": False,
+             "admin_id": 1, "shared": "desk@contoso.example"}
+    assert store.add_mailbox_start("h", start, 100.0, 0.0, 10)
+    assert store.take_mailbox_start("h", 0.0)["shared"] == "desk@contoso.example"

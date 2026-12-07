@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS mailbox_starts (
     since_days INTEGER NOT NULL,
     reconnect INTEGER NOT NULL,  -- 1: a new sign-in for the mailbox `label`, already connected
     admin_id INTEGER NOT NULL REFERENCES users(id),
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    shared TEXT                  -- microsoft: the shared mailbox the member signs in for; NULL: the account's own
 );
 CREATE TABLE IF NOT EXISTS assignments (
     row_id INTEGER PRIMARY KEY,
@@ -167,6 +168,7 @@ MAILBOX_COLUMNS = {
     "reply_workflow_id": "ALTER TABLE mailboxes ADD COLUMN reply_workflow_id TEXT",
     "shared": "ALTER TABLE mailboxes ADD COLUMN shared TEXT",
 }
+MAILBOX_START_SHARED = "ALTER TABLE mailbox_starts ADD COLUMN shared TEXT"
 OAUTH_KINDS = ("gmail", "outlook")
 NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
 NO_PASSWORD = "!"  # pw_hash of a Google-only account: no password ever matches it
@@ -221,6 +223,8 @@ class Store:
             for name, sql in MAILBOX_COLUMNS.items():
                 if name not in columns:
                     self._db.execute(sql)
+            if "shared" not in {row["name"] for row in self._db.execute("PRAGMA table_info(mailbox_starts)")}:
+                self._db.execute(MAILBOX_START_SHARED)
 
     def _run(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -696,16 +700,17 @@ class Store:
     # mailboxes being connected by signing in (Settings → Mailboxes → Connect), used once
 
     def add_mailbox_start(self, state_hash: str, start: dict, now: float, expired_before: float, cap: int) -> bool:
-        """Store a start {verifier, nonce, provider, label, since_days, reconnect, admin_id}, dropping
-        expired ones first; False (nothing stored) when `cap` unexpired starts are already waiting."""
+        """Store a start {verifier, nonce, provider, label, since_days, reconnect, admin_id, shared},
+        dropping expired ones first; False (nothing stored) when `cap` unexpired starts are already waiting."""
         with self._lock:
             self._db.execute("DELETE FROM mailbox_starts WHERE created_at <= ?", (expired_before,))
             if self._db.execute("SELECT COUNT(*) FROM mailbox_starts").fetchone()[0] >= cap:
                 return False
             self._db.execute(
-                "INSERT INTO mailbox_starts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO mailbox_starts (state_hash, verifier, nonce, provider, label, since_days, reconnect, admin_id, created_at, shared)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (state_hash, start["verifier"], start["nonce"], start["provider"], start["label"], start["since_days"],
-                 int(start["reconnect"]), start["admin_id"], now),
+                 int(start["reconnect"]), start["admin_id"], now, start.get("shared") or None),
             )
             return True
 
