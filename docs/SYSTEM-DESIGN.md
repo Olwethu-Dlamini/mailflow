@@ -320,7 +320,9 @@ forms refuse these mailboxes. Their mail is seen under the same per-person mailb
 
 ### Sorting: rules first, then the AI
 
-1. *Has message id?* drops empty test runs; *Already saved?* drops an email already in the table.
+1. *Has message id?* drops empty test runs; *Already saved?* drops an email already in the table,
+   and *Still new?* asks again right before saving (n8n can hand one email over twice while the first
+   run still waits for the AI).
 2. **Rules** (*Obvious mail?*): the body contains `unsubscribe`, or the sender address contains
    `noreply`, `no-reply`, `newsletter`, `devpost.com`, `eventbrite.`, `luma` or `mlh.io`. These get
    topic *Platform notification* (event platforms and no-reply senders) or *Marketing*, sender
@@ -638,9 +640,14 @@ fields above; only workflows of the same owner may call it). Then:
    from `$json` and the AI fields from `$json.output.*`, with sorted_by `ai`, status `open`; with no
    usable answer: topic *Other*, sender *Other*, `Medium`, needs a reply, "Sort this email by
    hand", sorted_by `unsorted`.
-5. **Data Table → Insert** `Save email`, *Map Automatically* (field names equal column names,
+5. **Data Table → If Row Does Not Exist** `Still new?`, the same condition as `Already saved?`, asked
+   again right before saving. n8n's IMAP trigger can hand one email over a second time while the
+   first run still waits for the AI (seen live from 2026-12-04: Gmail, 20-40 s apart, runs of 3-4
+   minutes); both runs passed `Already saved?` at the start and both saved and alerted. The later run
+   now stops here. Installs made before 1.3.1 get this node from the app's watchdog (backed up first).
+6. **Data Table → Insert** `Save email`, *Map Automatically* (field names equal column names,
    section 4).
-6. **If** `High?` (`priority` equals `High`) → **Telegram** `Telegram alert`:
+7. **If** `High?` (`priority` equals `High`) → **Telegram** `Telegram alert`:
 
    ```
    🔴 High priority email: answer today
@@ -691,7 +698,8 @@ more per topic and sender.
 The one priority miss: a withdrawal for a family emergency came out highest where the middle one
 was expected. The Devpost notification was caught by the rules in 6 s. A run with several emails at
 once saved one email twice and lost another, because `Already saved?` and the insert are not one
-step; collectors send one email at a time, so this does not happen in normal use.
+step. Collectors send one email at a time, but from 2026-12-04 the Gmail one sent the same email
+twice while the first run waited minutes for the AI; `Still new?` (step 5 above) closes that.
 
 **No email is lost when the AI's answer is unusable.** Mistral sometimes breaks the form (in the
 re-sort it put a sender, "Vendor/Venue", into the topic), and n8n then rejects the answer. Until

@@ -4,6 +4,12 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **No more emails saved twice**: n8n can hand one email over twice while the first run still waits
+  for the AI, and both runs then saved it (and alerted twice for a High one). Process email now
+  checks once more right before saving (`Still new?`), so the later run stops. Existing installs get
+  the node by themselves on the app's first watchdog round (Process email is backed up first), also
+  when the n8n key lacks the column scopes.
+
 ## 1.3.0 - 2026-12-07
 
 - **Attachment names**: an opened email lists the names of its attachments (names only: no file is

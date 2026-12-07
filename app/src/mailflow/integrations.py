@@ -698,16 +698,27 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
     }
 
 
-# --- attachment names in Process email (an install made before they were kept) ----------------------------
+# --- bringing an older install's Process email up to date ---------------------------------------------------
+
+
+def _insert_node(workflow: dict) -> dict | None:
+    """Process email's node that saves the row ("Save email"), or None."""
+    return next((node for node in workflow.get("nodes", [])
+                 if node.get("type") == DATA_TABLE and (node.get("parameters") or {}).get("operation") == "insert"), None)
 
 
 def emails_table(workflow: dict) -> str:
     """The id of the data table Process email saves its rows in (its insert node), or ""."""
-    for node in workflow.get("nodes", []):
-        parameters = node.get("parameters") or {}
-        if node.get("type") == DATA_TABLE and parameters.get("operation") == "insert":
-            return _locator_value(parameters.get("dataTableId", ""))
-    return ""
+    save = _insert_node(workflow)
+    return _locator_value(save["parameters"].get("dataTableId", "")) if save else ""
+
+
+def process_email_updates(workflow: dict) -> dict | None:
+    """A copy of Process email with what an older install lacks (attachment names, the second check
+    before saving), or None when it lacks nothing."""
+    changed = with_attachments(workflow) or workflow
+    changed = with_second_check(changed) or changed
+    return None if changed is workflow else changed
 
 
 def with_attachments(workflow: dict) -> dict | None:
@@ -734,6 +745,45 @@ def with_attachments(workflow: dict) -> dict | None:
                 fields.insert(names.index("body") + 1, _field(ATTACHMENTS, ROW_ATTACHMENTS))
                 added = True
     return changed if added else None
+
+
+STILL_NEW = "Still new?"
+SPACING = 220  # between two nodes in a row, as the exports lay them out
+
+
+def with_second_check(workflow: dict) -> dict | None:
+    """A copy of Process email that asks the emails table once more, right before saving, whether the
+    email is saved already; None when it does already. n8n's IMAP trigger can hand one email over twice
+    while the first run still waits for the AI (minutes on a slow model): both runs had passed "Already
+    saved?" at the start, and both saved a row and alerted. Now the later run finds the row and stops.
+    Every link into the insert node goes to the check instead, and the check links on to the insert node;
+    the insert node and everything right of it move one place right to make room."""
+    changed = copy.deepcopy(workflow)
+    save = _insert_node(changed)
+    if save is None:
+        return None
+    links = changed.setdefault("connections", {})
+    checks = {node["name"] for node in changed["nodes"]
+              if node.get("type") == DATA_TABLE and (node.get("parameters") or {}).get("operation") == "rowNotExists"}
+    into_save = [(source, link) for source, outputs in links.items() for group in outputs.get("main", []) for link in group or []
+                 if link.get("node") == save["name"]]
+    # A check already links into the insert node, or a node of that name is there (changed by hand in
+    # n8n): left as it is, as n8n names must stay unique and links go by name.
+    if any(source in checks for source, _ in into_save) or any(node.get("name") == STILL_NEW for node in changed["nodes"]):
+        return None
+    x, y = save.get("position", [0, 0])
+    for node in changed["nodes"]:
+        if node.get("position") and node["position"][0] >= x:
+            node["position"] = [node["position"][0] + SPACING, node["position"][1]]
+    for _, link in into_save:
+        link["node"] = STILL_NEW
+    changed["nodes"].append(_node(STILL_NEW, DATA_TABLE, save.get("typeVersion", 1.1), [x, y], {
+        "resource": "row", "operation": "rowNotExists", "dataTableId": copy.deepcopy(save["parameters"]["dataTableId"]),
+        "matchType": "allConditions",
+        "filters": {"conditions": [{"keyName": "message_id", "condition": "eq", "keyValue": "={{ $json.message_id }}"}]},
+    }))
+    links[STILL_NEW] = _link(save["name"])
+    return changed
 
 
 # --- the AI model -------------------------------------------------------------------------------------

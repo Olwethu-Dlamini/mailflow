@@ -20,9 +20,10 @@ The error runs must be there to be read: MailFlow · Errors is published (n8n ru
 that is not) and keeps its successful runs (many n8n keep none, and a failure alerted to Telegram
 without trouble would leave nothing behind).
 
-Once after the app starts, a round also brings an install made before attachment names were kept up to
-date (_keep_attachments): the emails table gets its attachments column, then Process email passes the
-names on. Hand-made collectors are not touched: they send no names, and the column stays empty for them.
+Once after the app starts, a round also brings an older install's Process email up to date
+(_update_process_email): the emails table gets its attachments column, then Process email passes the
+names on and checks once more right before saving that the email is not saved already (n8n can hand one
+email over twice). Hand-made collectors are not touched: they send no names, and the column stays empty for them.
 """
 
 import asyncio
@@ -104,8 +105,8 @@ class Watchdog:
         self._tries: dict[str, _Tries] = {}
         self._down = False
         self._errors_set_up = False  # MailFlow · Errors was looked at once since the app started
-        self._attachments_kept = False  # the emails table and Process email keep attachment names (_keep_attachments)
-        self._attachments_warned = False  # why they cannot was logged once
+        self._process_updated = False  # the emails table and Process email are up to date (_update_process_email)
+        self._process_warned = False  # why it cannot be (yet) was logged once
         # Collectors that stopped again, or that n8n would not restart, and wait for their next
         # restart: workflow id → why. The status check says "Not collecting" for these.
         self.stopped: dict[str, str] = {}
@@ -143,13 +144,11 @@ class Watchdog:
                 self._errors_set_up = True
             except IntegrationError as error:  # collectors are still looked after with what n8n keeps; next round tries again
                 log.warning("watchdog: %s could not be set to keep its runs: %s", ig.ERRORS_NAME, error)
-        if not self._attachments_kept:
+        if not self._process_updated:
             try:
-                self._attachments_kept = await self._keep_attachments(workflows)
-            except IntegrationError as error:  # nothing was changed in Process email; the next round tries again
-                if not self._attachments_warned:
-                    log.warning("watchdog: attachment names cannot be kept yet (%s). %s.", error, COLUMN_SCOPES)
-                    self._attachments_warned = True
+                self._process_updated = await self._update_process_email(workflows)
+            except IntegrationError as error:  # n8n failed reading or saving Process email; the next round tries again
+                self._warn_once("watchdog: %s cannot be brought up to date yet: %s", ig.PROCESS_NAME, error)
         process = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
         made = {saved["workflow_id"]: label for label, saved in self._store.mailboxes().items() if saved.get("workflow_id")}
         newest = await self._newest_emails() if failures else {}
@@ -247,27 +246,36 @@ class Watchdog:
             await self._n8n.set_active(listed["id"], True)
             log.info("watchdog: %s published: n8n runs no error workflow that is not", ig.ERRORS_NAME)
 
-    async def _keep_attachments(self, workflows: list[dict]) -> bool:
-        """An install made before attachment names were kept: the emails table gets the column, then
-        Process email passes the names on (saved first). In that order, as n8n refuses to save a row
-        with a column its table does not have. Run again, it changes nothing. True once both are in
-        place; False when there is no Process email it knows (yet), so a later round looks again."""
+    async def _update_process_email(self, workflows: list[dict]) -> bool:
+        """An older install: Process email gets what it lacks (saved first), and the emails table the
+        attachments column. The column comes first, as n8n refuses to save a row with a column its table
+        does not have; when n8n refuses the column (a key without its scopes), Process email still gets
+        the second check before saving. Run again, it changes nothing. True once all is in place; False
+        while something is missing, or there is no Process email it knows (yet), so a later round looks again."""
         listed = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
         if listed is None:  # not imported yet, or renamed for now
             return False
         process = await self._n8n.workflow(listed["id"])
         table = ig.emails_table(process)
         if not TABLE_ID.fullmatch(table):  # not the Process email MailFlow knows: left as it is
-            if not self._attachments_warned:
-                log.warning("watchdog: %s saves into no data table the app recognises; attachment names are not kept", ig.PROCESS_NAME)
-                self._attachments_warned = True
+            self._warn_once("watchdog: %s saves into no data table the app recognises; attachment names are not kept", ig.PROCESS_NAME)
             return False
-        if ig.ATTACHMENTS not in await self._n8n.table_columns(table):
-            await self._n8n.add_table_column(table, ig.ATTACHMENTS)
-            log.info("watchdog: the emails table has a column for attachment names now")
-        changed = ig.with_attachments(process)
+        try:
+            if ig.ATTACHMENTS not in await self._n8n.table_columns(table):
+                await self._n8n.add_table_column(table, ig.ATTACHMENTS)
+                log.info("watchdog: the emails table has a column for attachment names now")
+            column = True
+        except IntegrationError as error:
+            self._warn_once("watchdog: attachment names cannot be kept yet (%s). %s.", error, COLUMN_SCOPES)
+            column = False
+        changed = ig.process_email_updates(process) if column else ig.with_second_check(process)
         if changed is not None:
             self._store.backup_workflow(process["id"], json.dumps(process), None, self._clock())
             await self._n8n.update_workflow(changed)
-            log.info("watchdog: %s now saves the names of an email's attachments", ig.PROCESS_NAME)
-        return True
+            log.info("watchdog: %s changed (the copy before is kept)", ig.PROCESS_NAME)
+        return column
+
+    def _warn_once(self, message: str, *args: object) -> None:
+        if not self._process_warned:
+            log.warning(message, *args)
+            self._process_warned = True

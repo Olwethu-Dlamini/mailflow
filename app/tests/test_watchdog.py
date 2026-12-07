@@ -307,6 +307,61 @@ def test_without_process_email_yet_a_later_round_still_keeps_the_attachment_name
     assert "attachments" in fields(world.n8n.workflows[PROCESS_ID], "AI tags")
 
 
+# --- the second check before Process email saves, on an install made before 1.3.1 ------------------
+
+
+TO_CHECK = {"main": [[{"node": "Still new?", "type": "main", "index": 0}]]}
+
+
+def made_before_second_check(world: World) -> dict:
+    """Process email as an install before 1.3.1 has it: the tag nodes link straight to "Save email"; a copy."""
+    process = world.n8n.workflows[PROCESS_ID]
+    process["nodes"] = [n for n in process["nodes"] if n["name"] != "Still new?"]
+    links = process["connections"]
+    del links["Still new?"]
+    for name in ("Rule tags", "AI tags"):
+        links[name] = {"main": [[{"node": "Save email", "type": "main", "index": 0}]]}
+    return copy.deepcopy(process)
+
+
+def test_an_older_install_checks_once_more_right_before_saving_and_only_once(world):
+    before = made_before_second_check(world)
+    world.round()
+    process = world.n8n.workflows[PROCESS_ID]
+    links = process["connections"]
+    assert links["Rule tags"] == links["AI tags"] == TO_CHECK  # however an email was tagged, it passes the check
+    assert links["Still new?"] == {"main": [[{"node": "Save email", "type": "main", "index": 0}]]}
+    (check,) = [n["parameters"] for n in process["nodes"] if n["name"] == "Still new?"]
+    assert check["operation"] == "rowNotExists" and check["dataTableId"]["value"] == EMAILS_TABLE
+    assert check["filters"]["conditions"] == [{"keyName": "message_id", "condition": "eq", "keyValue": "={{ $json.message_id }}"}]
+    (backup,) = world.store.backups(PROCESS_ID)
+    assert json.loads(backup["body"])["connections"] == before["connections"]  # saved as it was, before the change
+    changed = copy.deepcopy(process)
+    world.round(NOW + 5 * MINUTE)
+    restarted = Watchdog(N8nAdmin(SETTINGS, transport=httpx.MockTransport(world.n8n)), world.engine, world.store, lambda: world.now)
+    asyncio.run(restarted.check())  # a later start of the app finds nothing left to add
+    assert world.n8n.workflows[PROCESS_ID] == changed and len(world.store.backups(PROCESS_ID)) == 1
+
+
+def test_without_the_column_scopes_process_email_still_gets_the_second_check(world):
+    made_before_attachments(world)
+    made_before_second_check(world)
+    world.n8n.refuse.add(("POST", "/data-tables"))  # a key without the data table column scopes
+    world.round()
+    process = world.n8n.workflows[PROCESS_ID]
+    assert process["connections"]["AI tags"] == TO_CHECK
+    assert "attachments" not in fields(process, "AI tags") and "body" in fields(process, "AI tags")  # the names wait for the column
+    world.n8n.refuse.clear()
+    world.round(NOW + 5 * MINUTE)
+    process = world.n8n.workflows[PROCESS_ID]
+    assert "attachments" in fields(process, "AI tags")
+    assert [n["name"] for n in process["nodes"]].count("Still new?") == 1
+
+
+def test_a_new_install_gets_a_process_email_the_upgrade_leaves_alone():
+    assert integrations.process_email_updates(json.loads(demo_n8n.EXPORT.read_text())) is None
+
+
 # --- Telegram notices through MailFlow · Notify (notify.py), checked each round ---------------------
 
 

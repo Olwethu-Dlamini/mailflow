@@ -377,7 +377,9 @@ def test_switching_the_ai_to_a_cloud_provider_and_back(world):
     assert models[0]["type"] == "@n8n/n8n-nodes-langchain.lmChatOpenAi"
     credential = n8n.credentials[models[0]["credentials"]["openAiApi"]["id"]]
     assert credential["data"] == {"apiKey": GOOD_KEY, "url": "https://api.openai.com/v1", "header": False}
-    assert process["connections"] == {"AI model": {"ai_languageModel": [[{"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}}
+    model_links = {source: links for source, links in process["connections"].items() if "ai_languageModel" in links}
+    assert model_links == {"AI model": {"ai_languageModel": [[{"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}}
+    assert process["connections"]["Still new?"] == {"main": [[{"node": "Save email", "type": "main", "index": 0}]]}  # the rest untouched
     assert any(n["name"] == "Telegram alert" for n in process["nodes"])  # the rest of the workflow is untouched
     backup = json.loads(store.backups(PROCESS_ID)[0]["body"])
     assert any(n["type"].endswith("lmChatOllama") for n in backup["nodes"])
