@@ -18,8 +18,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --group dev
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest tests -q
@@ -27,8 +27,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       # Pinned: a newer ruff brings new rules; app/pyproject.toml lists the exceptions.
       - name: Ruff
         working-directory: app
