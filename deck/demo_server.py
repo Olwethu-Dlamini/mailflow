@@ -97,12 +97,15 @@ EMAILS = [
      "No reply needed", 60, "open", "ai"),
 ]
 
+# The names of what came attached (only the names: MailFlow keeps no file), by subject; "" for the rest.
+ATTACHMENTS = {"Visa invitation letter": "passport-ahmed-hassan.pdf\nflight-booking-HD2026.pdf"}
+
 ROWS = [
     {
         "id": i + 1, "message_id": f"<demo-{i + 1}@mailflow.example>", "mailbox": m, "source": "imap",
         "from_name": fn, "from_address": fa, "subject": subj, "body": body, "type": topic, "sender": snd,
         "priority": prio, "needs_reply": nr, "summary": summ, "next_step": nxt, "received_at": ago(h),
-        "status": st, "sorted_by": by,
+        "status": st, "sorted_by": by, "attachments": ATTACHMENTS.get(subj, ""),
     }
     for i, (m, fn, fa, subj, body, topic, snd, prio, nr, summ, nxt, h, st, by) in enumerate(EMAILS)
 ]

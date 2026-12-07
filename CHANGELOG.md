@@ -4,6 +4,14 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Attachment names**: an opened email lists the names of its attachments (names only: no file is
+  fetched or kept). Mailboxes the app connects send them; hand-made collectors send none. Existing
+  installs get the emails table's `attachments` column and the Process email change by themselves
+  (backed up first), once the app's n8n API key has `dataTableColumn:read` and `dataTableColumn:create`.
+- **Microsoft 365 shared mailboxes**: connect one by a member's sign-in (Settings → Mailboxes → Add
+  mailbox → Microsoft 365, "Shared mailbox"); it is collected and answered under the shared address.
+  Needs `Mail.Read.Shared` and `Mail.Send.Shared` granted in Entra, and Full Access plus Send As in
+  Exchange ([docs/MAILBOX-SIGN-IN.md](docs/MAILBOX-SIGN-IN.md)).
 - **Faster queue for busy teams**: lists come 100 emails at a time (Show more, or scroll; J moves on
   past the last one loaded), search covers every email of the view, and answers are compressed.
   Opening an email reads its text then; the list in memory no longer holds email texts. With 3,000

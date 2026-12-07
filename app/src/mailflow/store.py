@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS mailboxes (
     smtp TEXT,             -- JSON (mailer.Smtp) when replies leave over SMTP, else NULL
     smtp_secret BLOB,      -- that SMTP password, sealed (vault.py)
     reply_workflow_id TEXT,  -- gmail / outlook: its own reply workflow in n8n (MailFlow · Reply answers "gmail" only)
+    shared TEXT,           -- outlook: the Microsoft 365 shared mailbox it collects, reached as `account` (a member); NULL: account's own
     updated_by INTEGER REFERENCES users(id),
     updated_at REAL NOT NULL
 );
@@ -164,6 +165,7 @@ MAILBOX_COLUMNS = {
     "kind": "ALTER TABLE mailboxes ADD COLUMN kind TEXT NOT NULL DEFAULT 'imap'",
     "account": "ALTER TABLE mailboxes ADD COLUMN account TEXT",
     "reply_workflow_id": "ALTER TABLE mailboxes ADD COLUMN reply_workflow_id TEXT",
+    "shared": "ALTER TABLE mailboxes ADD COLUMN shared TEXT",
 }
 OAUTH_KINDS = ("gmail", "outlook")
 NARROWED = ""  # the user_mailboxes row that marks a person as narrowed (see SCHEMA)
@@ -531,13 +533,15 @@ class Store:
         return dict(rows[0]) if rows else None
 
     def save_oauth(
-        self, label: str, kind: str, account: str, workflow_id: str, credential_id: str, reply_workflow_id: str, by: int, now: float
+        self, label: str, kind: str, account: str, workflow_id: str, credential_id: str, reply_workflow_id: str, by: int, now: float,
+        shared: str = "",
     ) -> None:
-        """A mailbox connected by signing in: its collector, credential and reply workflow in n8n."""
+        """A mailbox connected by signing in: its collector, credential and reply workflow in n8n; `shared`
+        the shared mailbox the member `account` signed in for ("" for the account's own mailbox)."""
         self._run(
-            "INSERT INTO mailboxes (label, kind, account, workflow_id, credential_id, reply_workflow_id, updated_by, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (label, kind, account, workflow_id, credential_id, reply_workflow_id, by, now),
+            "INSERT INTO mailboxes (label, kind, account, workflow_id, credential_id, reply_workflow_id, shared, updated_by, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (label, kind, account, workflow_id, credential_id, reply_workflow_id, shared or None, by, now),
         )
 
     def touch_mailbox(self, label: str, by: int, now: float) -> None:

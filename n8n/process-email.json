@@ -36,6 +36,9 @@
             },
             {
               "name": "body"
+            },
+            {
+              "name": "attachments"
             }
           ]
         }
@@ -225,6 +228,12 @@
               "id": "17034d35-884c-48cc-b6e0-33e37cf320b0",
               "name": "body",
               "value": "={{ ($json.body || '').slice(0, 4000) }}",
+              "type": "string"
+            },
+            {
+              "id": "5d0c7a2e-2f4b-4b8e-9a31-6f1e8c2b7d40",
+              "name": "attachments",
+              "value": "={{ String($json.attachments || '').slice(0, 2000) }}",
               "type": "string"
             },
             {
@@ -476,6 +485,12 @@
               "id": "bef0f0ae-a605-40be-aa3d-e76b873722d7",
               "name": "body",
               "value": "={{ ($json.body || '').slice(0, 4000) }}",
+              "type": "string"
+            },
+            {
+              "id": "a3e9f6b1-7c58-4d2a-8e04-91b5c6d2f7a8",
+              "name": "attachments",
+              "value": "={{ String($json.attachments || '').slice(0, 2000) }}",
               "type": "string"
             },
             {

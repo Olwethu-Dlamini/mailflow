@@ -597,8 +597,10 @@ def create_app(
     @app.get("/auth/mailbox/start")
     async def mailbox_start(
         admin: Annotated[User, Depends(admin_user)], provider: str = "", label: str = "", since: int = 0, reconnect: bool = False,
+        shared: str = "",
     ):
-        """Only redirects (to the provider): nothing changes until the callback."""
+        """Only redirects (to the provider): nothing changes until the callback. `shared`: a Microsoft 365
+        shared mailbox's address, when a member signs in for it (a Reconnect keeps the one connected)."""
         if mailbox_sign_in is None or provider not in mailbox_sign_in.providers:
             return _mailbox_failed("Connecting mailboxes through this provider is not set up on this server.", 404)
         kind = mailbox_sign_in.providers[provider].kind
@@ -608,14 +610,16 @@ def create_app(
                 saved = store.mailbox(label)
                 if not saved or saved["kind"] != kind:
                     raise IntegrationError(f"{label} is not a mailbox connected through {mailbox_sign_in.providers[provider].name}.")
+                shared = saved.get("shared") or ""
             else:
+                shared = integrations_api.shared_mailbox(shared, provider)
                 integrations_api.check_since(since)
                 await integrations_api.label_free(n8n_admin, store, label)
         except IntegrationError as error:
             return _mailbox_failed(str(error), error.status)
-        start = mailbox_sign_in.start(provider)
+        start = mailbox_sign_in.start(provider, shared=bool(shared))
         record = {"verifier": start.verifier, "nonce": start.nonce, "provider": provider, "label": label,
-                  "since_days": since, "reconnect": reconnect, "admin_id": admin.id}
+                  "since_days": since, "reconnect": reconnect, "admin_id": admin.id, "shared": shared}
         if not auth.mailbox_begin(store, start.state, record, clock()):
             return _mailbox_failed("Too many mailbox connects are waiting. Try again in ten minutes.", 429)
         response = RedirectResponse(start.url, 303)
@@ -636,7 +640,7 @@ def create_app(
         if started is None or started["provider"] not in mailbox_sign_in.providers:
             return _mailbox_failed("This sign-in was not started in this browser, was used already, or took longer than 10 minutes. "
                                    "Start again from Settings → Mailboxes.")
-        provider, label = started["provider"], started["label"]
+        provider, label, shared = started["provider"], started["label"], started.get("shared") or ""
         name = mailbox_sign_in.providers[provider].name
         if error:
             return _mailbox_failed(f"{name} did not connect {label}: {(error_description or error)[:300]}")
@@ -644,20 +648,21 @@ def create_app(
         if not code or admin is None or not admin.active or not admin.is_admin:
             return _mailbox_failed("Only an admin can connect a mailbox. Start again from Settings → Mailboxes.")
         try:
-            connected = await mailbox_sign_in.finish(provider, code, started["verifier"], started["nonce"], clock())
+            connected = await mailbox_sign_in.finish(provider, code, started["verifier"], started["nonce"], clock(), shared=bool(shared))
             if started["reconnect"]:
                 await integrations_api.reconnect_signed_in(
                     n8n_admin, store, mailbox_sign_in, provider=provider, label=label, connected=connected, admin_id=admin.id, now=clock())
             else:
                 await integrations_api.connect_signed_in(
                     n8n_admin, store, mailbox_sign_in, provider=provider, label=label, since_days=started["since_days"],
-                    connected=connected, table_id=settings.table_id, admin_id=admin.id, now=clock())
+                    connected=connected, table_id=settings.table_id, admin_id=admin.id, now=clock(), shared=shared)
         except (MailboxRefused, IntegrationError) as refused:
             log.warning("connecting the mailbox %s through %s failed: %s", label, name, refused)
             return _mailbox_failed(str(refused))
-        log.info("%s %s the mailbox %s (%s) through %s", admin.email, "reconnected" if started["reconnect"] else "connected",
-                 label, connected.account, name)
-        response = _mailbox_page("Mailbox connected", f"{label} is connected as {connected.account}.", done=True)
+        log.info("%s %s the mailbox %s (%s%s) through %s", admin.email, "reconnected" if started["reconnect"] else "connected",
+                 label, connected.account, f", for the shared mailbox {shared}" if shared else "", name)
+        said = f"{label} ({shared}) is connected through {connected.account}." if shared else f"{label} is connected as {connected.account}."
+        response = _mailbox_page("Mailbox connected", said, done=True)
         _forget(response, mailbox_cookie, "/auth/mailbox")
         return response
 
@@ -768,7 +773,7 @@ def create_app(
 
     def _email_json(row: dict) -> dict:
         return {
-            **{k: row.get(k) for k in (*queue.ITEM_FIELDS, "body")},
+            **{k: row.get(k) for k in (*queue.ITEM_FIELDS, "body", "attachments")},
             "status": queue.status_of(row),
             "needs_reply": queue.needs_reply(row),
             "can_reply": row.get("mailbox") in _reply_labels(),

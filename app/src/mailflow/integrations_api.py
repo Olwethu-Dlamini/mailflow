@@ -133,6 +133,20 @@ def mailbox_label(raw: str) -> str:
     return label
 
 
+def shared_mailbox(raw: str, provider: str) -> str:
+    """A Microsoft 365 shared mailbox's address as typed ("" for none); IntegrationError when it is not one,
+    or when the provider has no shared mailboxes to sign in for (a Google Group has no mailbox of its own)."""
+    shared = raw.strip().lower()
+    if not shared:
+        return ""
+    if provider != "microsoft":
+        raise IntegrationError("Only a Microsoft 365 shared mailbox can be connected by a member's sign-in. "
+                               "A Google Group cannot: it has no mailbox of its own to sign in to.")
+    if not ig.SHARED_MAILBOX.fullmatch(shared):
+        raise IntegrationError("The shared mailbox's address looks wrong: like help@contoso.com, letters, digits and . _ + - only.")
+    return shared
+
+
 def check_since(days: int) -> None:
     if not 0 <= days <= MAX_SINCE_DAYS:
         raise IntegrationError(f"Collect from today, or from up to {MAX_SINCE_DAYS} days back.")
@@ -183,16 +197,18 @@ async def undo_mailbox(n8n: N8nAdmin, workflow_ids: list[str], credential_id: st
 
 async def connect_signed_in(
     n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn, *, provider: str, label: str, since_days: int, connected: Connected, table_id: str,
-    admin_id: int, now: float,
+    admin_id: int, now: float, shared: str = "",
 ) -> None:
     """A mailbox the admin just signed in to (oauth.Connected): its n8n credential with the tokens, a
-    collector and a reply workflow, both switched on, then kept in the app. Undone if a step fails."""
+    collector and a reply workflow, both switched on, then kept in the app. Undone if a step fails.
+    `shared`: the Microsoft 365 shared mailbox (shared_mailbox) a member signed in for, else ""."""
     kind = sign_in.providers[provider].kind
     process, found, workflows = await collectors(n8n)
     _taken(label, found, store)  # again: another connect may have taken the name while the admin signed in
-    same = next((m for m in store.mailboxes().values() if m["kind"] == kind and m["account"] == connected.account), None)
+    mailbox = shared or connected.account  # what is collected: the shared mailbox, or the account's own
+    same = next((m for m in store.mailboxes().values() if m["kind"] == kind and (m.get("shared") or m["account"]) == mailbox), None)
     if same:
-        raise IntegrationError(f"{connected.account} is already connected as {same['label']}.")
+        raise IntegrationError(f"{mailbox} is already connected as {same['label']}.")
     reply = next((w for w in workflows if w.get("name") == ig.REPLY_NAME), None)
     secret = ig.reply_secret_credential(await n8n.workflow(reply["id"])) if reply else {}
     if not secret:
@@ -203,13 +219,13 @@ async def connect_signed_in(
     day = datetime.fromtimestamp(now, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     credential = await n8n.create_credential(
         f"MailFlow · {label} ({sign_in.providers[provider].name})", sign_in.providers[provider].credential_type,
-        sign_in.credential_data(provider, connected, now),
+        sign_in.credential_data(provider, connected, now, shared),
     )
     made: list[str] = []
     try:
         bodies = [
-            ig.signed_in_collector(kind, label, credential, process["id"], errors["id"] if errors else "", day - timedelta(days=since_days)),
-            ig.reply_workflow(kind, label, credential, secret, table_id, errors["id"] if errors else ""),
+            ig.signed_in_collector(kind, label, credential, process["id"], errors["id"] if errors else "", day - timedelta(days=since_days), shared),
+            ig.reply_workflow(kind, label, credential, secret, table_id, errors["id"] if errors else "", shared),
         ]
         for body in bodies:
             if not errors:
@@ -217,7 +233,7 @@ async def connect_signed_in(
             made.append(await n8n.create_workflow(body))
         for workflow_id in made:
             await n8n.set_active(workflow_id, True)
-        store.save_oauth(label, kind, connected.account, made[0], credential["id"], made[1], admin_id, now)
+        store.save_oauth(label, kind, connected.account, made[0], credential["id"], made[1], admin_id, now, shared)
     except Exception:
         await undo_mailbox(n8n, made, credential["id"])
         raise
@@ -226,7 +242,8 @@ async def connect_signed_in(
 async def reconnect_signed_in(n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn, *, provider: str, label: str, connected: Connected,
                               admin_id: int, now: float) -> None:
     """A new sign-in for a mailbox already connected (after a password change, or a revoked access):
-    the same account's new tokens go into its credential; nothing else changes."""
+    the same account's new tokens go into its credential; nothing else changes (a shared mailbox stays
+    the one it was connected for)."""
     saved = store.mailbox(label)
     if not saved or saved["kind"] != sign_in.providers[provider].kind or not saved.get("credential_id"):
         raise IntegrationError(f"{label} is not a mailbox connected through {sign_in.providers[provider].name}.")
@@ -234,7 +251,7 @@ async def reconnect_signed_in(n8n: N8nAdmin, store: Store, sign_in: MailboxSignI
         raise IntegrationError(
             f"{label} is connected as {saved['account']}, but you signed in as {connected.account}. "
             f"Sign in as {saved['account']}, or remove {label} and connect the other mailbox.")
-    await n8n.update_credential(saved["credential_id"], sign_in.credential_data(provider, connected, now))
+    await n8n.update_credential(saved["credential_id"], sign_in.credential_data(provider, connected, now, saved.get("shared") or ""))
     store.touch_mailbox(label, admin_id, now)
 
 
@@ -245,7 +262,7 @@ async def sync_sign_ins(n8n: N8nAdmin, store: Store, sign_in: MailboxSignIn) -> 
     for saved in store.mailboxes().values():
         if saved["kind"] in providers and saved.get("credential_id"):
             try:
-                await n8n.update_credential(saved["credential_id"], sign_in.client_data(providers[saved["kind"]]))
+                await n8n.update_credential(saved["credential_id"], sign_in.client_data(providers[saved["kind"]], saved.get("shared") or ""))
             except IntegrationError as error:
                 log.warning("the sign-in settings of %s could not be brought up to date in n8n: %s", saved["label"], error)
 
@@ -305,6 +322,7 @@ def add_routes(
             "label": label,
             "kind": kind,  # imap, or gmail / outlook: connected by signing in
             "account": saved.get("account") if saved else None,
+            "shared": saved.get("shared") if saved else None,  # outlook: the shared mailbox `account` signed in for
             "workflow_id": workflow["id"] if workflow else None,
             "name": workflow.get("name", "") if workflow else "",
             "active": bool(workflow and workflow.get("active")),

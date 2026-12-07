@@ -27,7 +27,8 @@ SETTINGS = Settings(
 )
 ROWS = [
     {"id": 1, "message_id": "<a@x>", "mailbox": "gmail", "priority": "High", "status": "open", "needs_reply": True,
-     "received_at": "2026-11-19T08:00:00Z", "subject": "Charged twice", "body": "<script>alert(1)</script>"},
+     "received_at": "2026-11-19T08:00:00Z", "subject": "Charged twice", "body": "<script>alert(1)</script>",
+     "attachments": "invoice-0042.pdf\n<b>receipt</b>.png"},
     {"id": 2, "message_id": "<b@x>", "mailbox": "22112002", "priority": "Medium", "status": "open", "needs_reply": True,
      "received_at": "2026-11-19T09:00:00Z", "subject": "Quote", "body": "hello"},
 ]
@@ -176,7 +177,7 @@ def test_login_sets_an_httponly_strict_cookie_and_inbox_works(world):
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie
     inbox = client.get("/api/inbox?view=all").json()
     assert [item["id"] for item in inbox["items"]] == [2, 1]
-    assert all("body" not in item for item in inbox["items"])
+    assert all("body" not in item and "attachments" not in item for item in inbox["items"])
     assert inbox["reply_mailboxes"] == ["gmail"]
     assert inbox["stale"] is False
 
@@ -212,6 +213,8 @@ def test_email_page_returns_the_body_as_data(world):
     login(client)
     email = client.get("/api/emails/1").json()
     assert email["body"] == "<script>alert(1)</script>"
+    assert email["attachments"] == "invoice-0042.pdf\n<b>receipt</b>.png"  # names only, as data; the page shows them as text
+    assert not client.get("/api/emails/2").json()["attachments"]  # a hand-made collector sends none
     assert email["can_reply"] is True
     assert client.get("/api/emails/2").json()["can_reply"] is False
     assert client.get("/api/emails/99").status_code == 404

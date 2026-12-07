@@ -11,6 +11,7 @@ import copy
 import imaplib
 import itertools
 import json
+import re
 import smtplib
 from pathlib import Path
 from typing import ClassVar
@@ -43,7 +44,8 @@ SCHEMAS = {
     "xAiApi": ({"apiKey"}, {"apiKey"} | DOMAINS),
     "httpHeaderAuth": ({"name", "value"}, {"name", "value"}),
     "gmailOAuth2": (set(), OAUTH),
-    "microsoftOutlookOAuth2Api": (set(), OAUTH | {"authUrl", "accessTokenUrl", "clientCredentialType", "privateKey", "certificate", "graphApiBaseUrl"}),
+    "microsoftOutlookOAuth2Api": (set(), OAUTH | {"authUrl", "accessTokenUrl", "clientCredentialType", "privateKey", "certificate", "graphApiBaseUrl",
+                                                  "useShared", "userPrincipalName"}),
 }
 # Each provider's own model list for GOOD_KEY (Gemini's is answered in its own shape).
 PROVIDER_MODELS = {
@@ -86,8 +88,18 @@ CATALOGUE = [
     _listed("openrouter/auto", "Auto Router", 2000000, "-1", "-1"),
 ]
 PROCESS_ID, ERRORS_ID = "proc0000000000001", "errs0000000000001"
+EMAILS_TABLE = "mfemailsdemo0001"  # the MailFlow emails data table Process email saves into
 # The nodes Settings → Labels rewrites, as the repo's Process email export has them.
 EXPORT = Path(__file__).resolve().parents[1] / "n8n" / "process-email.json"
+COLUMNS = [(c["name"], c["type"]) for c in json.loads((EXPORT.parent / "data-table.json").read_text())["columns"]]
+COLUMN_TYPES = ("string", "number", "boolean", "date")
+
+
+def _saving(name: str) -> dict:
+    """The export's insert node, saving into EMAILS_TABLE."""
+    (node,) = _exported(name)
+    node["parameters"]["dataTableId"]["value"] = EMAILS_TABLE
+    return node
 
 
 def _exported(*names: str) -> list[dict]:
@@ -141,7 +153,8 @@ class FakeN8n:
             PROCESS_ID: {
                 "id": PROCESS_ID, "name": "MailFlow · Process email", "active": True,
                 "settings": {"executionOrder": "v1", "errorWorkflow": ERRORS_ID},
-                "nodes": [*_exported("Sort with AI"), model, *_exported("Rule tags", "Obvious mail?"), _telegram("Telegram alert")],
+                "nodes": [*_exported("Sort with AI"), model, *_exported("Rule tags", "Obvious mail?"), _telegram("Telegram alert"),
+                          *_exported("When Executed by Another Workflow", "AI tags"), _saving("Save email")],
                 "connections": {"Ollama Chat Model": {"ai_languageModel": [[
                     {"node": "Sort with AI", "type": "ai_languageModel", "index": 0}]]}},
             },
@@ -167,6 +180,7 @@ class FakeN8n:
         self._reactivating: dict[str, int] = {}
         self.executions: list[dict] = []  # the runs n8n kept, newest first
         self.notices: list[dict] = []  # what MailFlow · Notify sent to Telegram: {chat_id, text, secret}
+        self.tables = {EMAILS_TABLE: list(COLUMNS)}  # data table id → its columns (name, type), in order
 
     @staticmethod
     def _answer(status: int, body) -> httpx.Response:
@@ -184,6 +198,8 @@ class FakeN8n:
             if any(method == m and path.startswith(p) for m, p in self.fail_after):
                 return self._answer(500, {"message": "saved, then failed for the test"})
             return answer
+        if parts[0] == "data-tables" and parts[2:] == ["columns"]:
+            return self._columns(method, parts[1], body)
         if parts[0] == "credentials":
             return self._credentials(method, parts[1:], body)
         if parts[0] == "webhook" and method == "POST":
@@ -238,6 +254,24 @@ class FakeN8n:
                 return self._answer(409, {"message": "Workflow is still being unpublished. Please try again in a few moments."})
             del self.workflows[rest[0]]
             return self._answer(200, workflow)
+        return self._answer(405, {"message": "method not allowed"})
+
+    def _columns(self, method: str, table_id: str, body) -> httpx.Response:
+        """GET and POST /data-tables/{id}/columns, as n8n 2.47.7 answers them (a plain list; 409 for a name taken)."""
+        columns = self.tables.get(table_id)
+        if columns is None:
+            return self._answer(404, {"message": f"Data table with ID \"{table_id}\" not found."})
+        if method == "GET":
+            return self._answer(200, [{"id": f"col{i}", "name": name, "type": kind, "index": i, "dataTableId": table_id}
+                                      for i, (name, kind) in enumerate(columns)])
+        if method == "POST":
+            name, kind = (body or {}).get("name", ""), (body or {}).get("type")
+            if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,62}", name) or kind not in COLUMN_TYPES:
+                return self._answer(400, {"message": "request/body does not match the schema"})
+            if any(name == taken for taken, _ in columns):
+                return self._answer(409, {"message": f"A column with the name '{name}' already exists."})
+            columns.append((name, kind))
+            return self._answer(201, {"id": f"col{len(columns) - 1}", "name": name, "type": kind, "index": len(columns) - 1, "dataTableId": table_id})
         return self._answer(405, {"message": "method not allowed"})
 
     def _credentials(self, method: str, rest: list[str], body) -> httpx.Response:

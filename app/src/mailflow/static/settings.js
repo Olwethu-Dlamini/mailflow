@@ -290,7 +290,7 @@ function mailboxRow(box) {
     el("span", { class: `dot ${colourOf(box.label)}`, "aria-hidden": "true" }),
     el("span", { class: "set-row-main" },
       el("b", { class: "mailbox-name", text: box.label }),
-      el("span", { class: "muted", text: [signedIn ? `Signed in as ${box.account}` : box.imap?.user, seen, restarted].filter(Boolean).join(" · ") })),
+      el("span", { class: "muted", text: [signedIn ? signedInAs(box) : box.imap?.user, seen, restarted].filter(Boolean).join(" · ") })),
     el("span", { class: `chip ${state[0]}`, text: state[1], title: box.stopped ? `n8n cannot start it: ${box.stopped}` : null }),
     el("span", { class: "set-row-meta muted", text: replies }),
     el("span", { class: "row-actions" },
@@ -447,11 +447,17 @@ function presetOf(host) {
   return Object.keys(MAILBOX_PRESETS).find((key) => MAILBOX_PRESETS[key].imap[0] === host) || "other";
 }
 
+// Who a signed-in mailbox signs in as: its own account, or a member of the shared mailbox it collects.
+function signedInAs(box) {
+  return box.shared ? `Shared mailbox ${box.shared}, signed in as ${box.account}` : `Signed in as ${box.account}`;
+}
+
 // Connect by signing in: the browser goes to Google or Microsoft, and the server's answer page brings
 // it back to Settings → Mailboxes. Nothing is changed until the mailbox's own account signed in.
-function startConnect(provider, label, since, reconnect = false) {
+function startConnect(provider, label, since, reconnect = false, shared = "") {
   const query = new URLSearchParams({ provider, label, since: String(since) });
   if (reconnect) query.set("reconnect", "1");
+  if (shared) query.set("shared", shared);
   location.assign(`/auth/mailbox/start?${query}`);
 }
 
@@ -464,6 +470,10 @@ function connectForm() {
   const providers = [["google", "Connect Google"], ["microsoft", "Connect Microsoft 365"]].filter(([key]) => connect[key]);
   if (!providers.length) return null;
   const label = el("input", { name: "label", required: true, maxlength: "32", placeholder: "support@" });
+  // A Microsoft 365 shared mailbox has no sign-in of its own: a member with access signs in for it.
+  const shared = connect.microsoft
+    ? el("input", { name: "shared", type: "email", maxlength: "254", placeholder: "help@contoso.com", autocomplete: "off" })
+    : null;
   const copy = el("button", {
     type: "button", class: "btn small",
     onclick: async () => {
@@ -480,7 +490,8 @@ function connectForm() {
     el("p", { class: "muted small", text: "No password is kept: you sign in with the mailbox's own account, and n8n keeps that sign-in. Replies go out through it too." }),
     el("div", { class: "grid" },
       field("Name in MailFlow", label, "Shown on every email from it"),
-      field("Collect", select("since_days", SINCE, "0"), "Older emails stay out of the queue")),
+      field("Collect", select("since_days", SINCE, "0"), "Older emails stay out of the queue"),
+      shared ? field("Shared mailbox (Microsoft 365, optional)", shared, "Its address; sign in as a member with access to it") : null),
     errorLine(),
     el("div", { class: "row-buttons" }, providers.map(([key, text]) => el("button", { type: "submit", class: "btn primary", value: key }, text))),
     el("div", { class: "redirect-uri" },
@@ -489,13 +500,18 @@ function connectForm() {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const box = form.querySelector(".error");
-    if (!label.value.trim()) {
-      box.textContent = "Enter the mailbox's name in MailFlow first.";
+    const provider = event.submitter?.value || providers[0][0];
+    const sharedAddress = shared ? shared.value.trim() : "";
+    const problem = !label.value.trim() ? [label, "Enter the mailbox's name in MailFlow first."]
+      : sharedAddress && provider !== "microsoft" ? [shared, "A shared mailbox is connected through Microsoft 365. A Google Group cannot be connected by signing in."]
+      : null;
+    if (problem) {
+      box.textContent = problem[1];
       box.hidden = false;
-      label.focus();
+      problem[0].focus();
       return;
     }
-    startConnect(event.submitter?.value || providers[0][0], label.value, form.since_days.value);
+    startConnect(provider, label.value, form.since_days.value, false, sharedAddress);
   });
   return form;
 }
@@ -503,7 +519,7 @@ function connectForm() {
 // A mailbox connected by signing in has no password here: it signs in again as the same account.
 function reconnectPanel(box) {
   const [provider, name] = SIGN_IN[box.kind];
-  return panelCard(`Sign-in for ${box.label}`, `Signed in with ${name} as ${box.account}.`,
+  return panelCard(`Sign-in for ${box.label}`, `${signedInAs(box)}, with ${name}.`,
     settings.connect?.[provider]
       ? el("div", { class: "set-form" },
         el("p", { class: "muted small", text: `After a password change, or when ${name} stopped the access, sign in again as ${box.account}.` }),

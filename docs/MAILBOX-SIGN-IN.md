@@ -90,12 +90,38 @@ listed in the app sign in, and ends those sign-ins after 7 days. Make an Interna
    organisation only; `organizations` for multitenant; `common` (the default, when the line is left
    out) for organisations and personal accounts. Then, in `install/`: `docker compose up -d mailflow`.
 7. MailFlow → Settings → Mailboxes → Add mailbox → **Connect Microsoft 365**: sign in as the mailbox
-   user. A shared mailbox has no sign-in of its own and cannot be connected this way yet.
+   user.
+
+### A Microsoft 365 shared mailbox
+
+A shared mailbox (like `help@contoso.com`) has no password and no sign-in of its own. One of its
+members signs in for it: in the same form, fill in **Shared mailbox** with its address, then press
+Connect Microsoft 365 and sign in as the member. MailFlow then reads and answers the shared mailbox
+(Graph `/users/{address}/…`), not the member's own mail.
+
+What has to be in place first:
+
+- **In Entra** (the app registration of step 5): also add the delegated Microsoft Graph permissions
+  `Mail.Read.Shared` and `Mail.Send.Shared`, then **Grant admin consent** again. Without them the
+  connect stops with "permission to read and send the shared mailbox's mail … was not given".
+- **In Exchange** (Exchange admin center → Recipients → Mailboxes → the shared mailbox → Delegation):
+  give the member **Read and manage (Full Access)**, and **Send as** (replies come from the shared
+  address) or **Send on behalf** (replies say "member on behalf of the shared mailbox"). Changes can
+  take up to an hour to reach Graph.
+
+Reconnect signs in as the same member again. If that person leaves, remove the mailbox in MailFlow
+and connect it again as another member.
+
+A Google Group cannot be connected by signing in: it has no mailbox of its own. Collect its mail in a
+Workspace user's mailbox the group delivers to, and connect that one.
 
 ## After connecting
 
 - **Collecting**: every minute, the mailbox's inbox (read and unread mail), from the day you chose.
   MailFlow never marks mail read, moves or deletes it.
+- **Attachments**: an opened email shows the names of its attachments (never the files: MailFlow
+  asks Gmail and Microsoft for the names only and keeps nothing else). Pictures inside a Microsoft
+  email's text, like a signature's logo, are left out.
 - **Replies** leave from the mailbox itself, in the same conversation, and land in its Sent folder.
   Each such mailbox has its own small reply workflow in n8n ("MailFlow · Reply from …").
 - **Reconnect** (on the mailbox's row): after the mailbox's password changed, or when Google or

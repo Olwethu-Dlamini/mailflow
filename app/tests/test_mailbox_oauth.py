@@ -375,6 +375,80 @@ def test_connecting_microsoft_makes_an_outlook_collector_and_a_graph_reply_with_
     assert store.mailbox("help@")["account"] == "help@contoso.example"
 
 
+# --- a Microsoft 365 shared mailbox, connected by one of its members ----------------------------------------
+
+SHARED_GRANTED = "https://graph.microsoft.com/Mail.Read.Shared https://graph.microsoft.com/Mail.Send.Shared openid email"
+DESK = "https://graph.microsoft.com/v1.0/users/desk@contoso.example/messages"
+
+
+@pytest.mark.parametrize("provider, address, said", [
+    ("microsoft", "not an address", "looks wrong"),
+    ("microsoft", "desk'@contoso.example", "looks wrong"),  # it goes into Graph URLs and n8n expressions
+    ("microsoft", "desk@contoso.example/../me", "looks wrong"),
+    ("microsoft", "desk@contoso", "looks wrong"),
+    ("google", "team@northwind.example", "A Google Group cannot"),
+])
+def test_a_shared_mailbox_address_is_checked_before_anyone_is_sent_away(world, provider, address, said):
+    client, n8n, *_ = world
+    response = start(client(), provider, "desk@", shared=address)
+    assert response.status_code == 400 and "location" not in response.headers
+    assert said in response.text
+    assert not made(n8n)
+
+
+def test_start_for_a_shared_mailbox_asks_for_the_shared_permissions_only(world):
+    client, *_ = world
+    q = query(start(client(), "microsoft", "desk@", shared=" Desk@Contoso.example ").headers["location"])
+    assert set(q["scope"].split()) == {"openid", "email", "offline_access", "Mail.Read.Shared", "Mail.Send.Shared"}
+
+
+def test_a_member_connects_a_shared_mailbox_collected_and_answered_under_its_own_address(world):
+    client, n8n, fake, _, store, _ = world
+    assert connect(world, "microsoft", "help@").status_code == 200  # the member's own mailbox, help@contoso.example
+    fake.scope = SHARED_GRANTED
+    response = connect(world, "microsoft", "desk@", shared="Desk@Contoso.example")
+    assert response.status_code == 200 and "desk@ (desk@contoso.example) is connected through help@contoso.example" in response.text
+    saved = store.mailbox("desk@")
+    assert (saved["account"], saved["shared"]) == ("help@contoso.example", "desk@contoso.example")
+    data = n8n.credentials[saved["credential_id"]]["data"]
+    assert data["enabledScopes"].split() == ["openid", "offline_access", "Mail.Read.Shared", "Mail.Send.Shared"]  # what n8n refreshes with
+    assert (data["useShared"], data["userPrincipalName"]) == (True, "desk@contoso.example")  # the Outlook Trigger reads /users/{address}
+    collector = n8n.workflows[saved["workflow_id"]]
+    assert collector["nodes"][0]["type"] == integrations.OUTLOOK_TRIGGER
+    names = next(n for n in collector["nodes"] if n["name"] == integrations.NAMES_NODE)
+    assert names["parameters"]["url"].startswith(f"={{{{ '{DESK}/' + ")
+    nodes = {n["name"]: n for n in n8n.workflows[saved["reply_workflow_id"]]["nodes"]}
+    assert nodes["Find in mailbox"]["parameters"]["url"] == DESK  # found by its Message-ID in the shared mailbox
+    assert nodes["Send reply"]["parameters"]["url"].startswith(f"={{{{ '{DESK}/' + ")
+    box = next(m for m in client().get("/api/integrations").json()["mailboxes"] if m["label"] == "desk@")
+    assert (box["account"], box["shared"], box["replies"]) == ("help@contoso.example", "desk@contoso.example", "signin")
+    own = store.mailbox("help@")  # the member's own mailbox stays as it was
+    assert own["shared"] is None and "useShared" not in n8n.credentials[own["credential_id"]]["data"]
+    assert "desk@contoso.example is already connected as desk@" in connect(world, "microsoft", "desk2@", shared="desk@contoso.example").text
+
+
+async def test_a_shared_mailbox_keeps_its_permissions_on_reconnect_and_at_start(world):
+    _, n8n, fake, _, store, _ = world
+    fake.scope = SHARED_GRANTED
+    assert connect(world, "microsoft", "desk@", shared="desk@contoso.example").status_code == 200
+    credential_id = store.mailbox("desk@")["credential_id"]
+    fake.token = {**fake.token, "refresh_token": "refresh-2"}
+    assert connect(world, "microsoft", "desk@", reconnect="1").status_code == 200
+    assert {"Mail.Read.Shared", "Mail.Send.Shared"} <= set(fake.started["scope"].split())
+    await integrations_api.sync_sign_ins(N8nAdmin(CONNECT, transport=httpx.MockTransport(n8n)), store, MailboxSignIn(CONNECT))
+    data = n8n.credentials[credential_id]["data"]
+    assert data["oauthTokenData"]["refresh_token"] == "refresh-2"
+    assert data["enabledScopes"].split() == ["openid", "offline_access", "Mail.Read.Shared", "Mail.Send.Shared"]
+    assert data["userPrincipalName"] == "desk@contoso.example"
+
+
+def test_a_shared_mailbox_without_the_shared_permissions_granted_connects_nothing(world):
+    _, n8n, *_ = world  # the fake grants Mail.Read and Mail.Send only, as when no admin consented to the .Shared ones
+    response = connect(world, "microsoft", "desk@", shared="desk@contoso.example")
+    assert response.status_code == 400 and "Mail.Read.Shared" in response.text
+    assert not made(n8n)
+
+
 def test_a_failed_step_takes_back_what_the_connect_made(world):
     _, n8n, _, _, store, _ = world
     n8n.refuse.add(("POST", "/workflows/"))  # activating fails

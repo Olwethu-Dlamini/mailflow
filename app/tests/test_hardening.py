@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -164,20 +164,78 @@ def test_a_name_that_decodes_to_a_line_break_is_not_sent():
 # --- sender headers in the collector ---------------------------------------------------------------
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node evaluates the n8n expressions")
-def test_the_collector_cuts_sender_headers_and_keeps_future_dates_out():
-    workflow = integrations.collector_workflow("support@", {"id": "c", "name": "c"}, "p", "e", date(2026, 11, 27))
+NEEDS_NODE = pytest.mark.skipif(shutil.which("node") is None, reason="node evaluates the n8n expressions")
+
+
+def shaped(workflow: dict, context: str) -> dict:
+    """The collector's "MailFlow shape" fields, its n8n expressions run by node after `context` (the JS
+    that sets $json, $binary and the trigger's item, $('…').item.json, as n8n would)."""
     fields = {f["name"]: f["value"] for f in workflow["nodes"][1]["parameters"]["assignments"]["assignments"]}
     expressions = {k: v[3:-2].strip() for k, v in fields.items() if v.startswith("={{")}
-    script = """
-const $json = {subject: 'S'.repeat(100000), messageId: '<' + 'm'.repeat(100000) + '@x>', date: 'Fri, 01 Jan 2099 00:00:00 +0000',
-  from: {value: [{name: 'N'.repeat(100000), address: 'a'.repeat(100000) + '@x.example'}]}, text: 'b'.repeat(100000)};
+    script = context + """
 const $now = {toISO: () => new Date().toISOString()};
 const out = {};
 for (const [k, e] of Object.entries(JSON.parse(process.argv[1]))) out[k] = eval(e);
 console.log(JSON.stringify(out));
 """
-    result = json.loads(subprocess.run(["node", "-e", script, json.dumps(expressions)], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", script, json.dumps(expressions)], capture_output=True, text=True, check=True).stdout)
+
+
+@NEEDS_NODE
+def test_the_collector_cuts_sender_headers_and_keeps_future_dates_out():
+    workflow = integrations.collector_workflow("support@", {"id": "c", "name": "c"}, "p", "e", date(2026, 11, 27))
+    result = shaped(workflow, """
+const $json = {subject: 'S'.repeat(100000), messageId: '<' + 'm'.repeat(100000) + '@x>', date: 'Fri, 01 Jan 2099 00:00:00 +0000',
+  from: {value: [{name: 'N'.repeat(100000), address: 'a'.repeat(100000) + '@x.example'}]}, text: 'b'.repeat(100000)};
+const $binary = Object.fromEntries(Array.from({length: 30}, (_, i) => ['attachment_' + i, {fileName: 'f'.repeat(100000)}]));
+""")
     lengths = {k: len(v) for k, v in result.items() if k != "received_at"}
-    assert lengths == {"message_id": 998, "from_name": 200, "from_address": 320, "subject": 500, "body": 4000}
+    assert lengths == {"message_id": 998, "from_name": 200, "from_address": 320, "subject": 500, "body": 4000, "attachments": 2000}
     assert result["received_at"] < "2027"  # the sender's 2099 became the time it arrived
+
+
+# --- attachment names in the collectors (names only, never the files) --------------------------------------
+
+CREDENTIAL = {"id": "c", "name": "c"}
+SINCE = datetime(2026, 11, 27, tzinfo=UTC)
+TRIGGER_ITEM = "const $ = (node) => ({item: {json: {subject: 'From the trigger', from: {value: [{address: 'ann@x.example'}]}}}});"
+
+
+@NEEDS_NODE
+def test_an_imap_collector_lists_the_names_the_imap_node_gives_its_attachments():
+    imap = integrations.collector_workflow("support@", CREDENTIAL, "p", "e", date(2026, 11, 27))
+    got = shaped(imap, """const $json = {subject: 'Hi'};
+const $binary = {attachment_0: {fileName: 'Offer.pdf', mimeType: 'application/pdf'}, attachment_1: {fileName: 'two\\r\\nlines.txt'},
+                 attachment_2: {mimeType: 'image/png'}};""")
+    assert got["attachments"] == "Offer.pdf\ntwo lines.txt"  # one a line; a name's own line break is a space; no name, no line
+    assert shaped(imap, "const $json = {subject: 'Hi'}; const $binary = undefined;")["attachments"] == ""
+
+
+@NEEDS_NODE
+def test_gmail_and_outlook_collectors_ask_for_the_names_only_and_keep_the_rest_from_the_trigger():
+    gmail = integrations.signed_in_collector("gmail", "support@", CREDENTIAL, "p", "e", SINCE)
+    outlook = integrations.signed_in_collector("outlook", "help@", CREDENTIAL, "p", "e", SINCE)
+    payload = {"filename": "", "parts": [{"filename": "", "parts": [{"filename": ""}, {"filename": "", "parts": [{"filename": "photo.jpg"}]}]},
+                                         {"filename": "Plan.docx"}]}
+    got = shaped(gmail, f"const $json = {{payload: {json.dumps(payload)}}}; {TRIGGER_ITEM}")
+    assert (got["attachments"], got["subject"], got["from_address"]) == ("photo.jpg\nPlan.docx", "From the trigger", "ann@x.example")
+    listed = "{value: [{name: 'Quote.pdf', isInline: false}, {name: 'logo.png', isInline: true}]}"
+    got = shaped(outlook, f"const $json = {listed}; const $ = (node) => ({{item: {{json: {{subject: 'Graph', internetMessageId: '<m@x>'}}}}}});")
+    assert (got["attachments"], got["subject"], got["message_id"]) == ("Quote.pdf", "Graph", "<m@x>")  # a picture in the text is not listed
+    # The names node failed (n8n then hands on its error) or there are none: no names, the email is still collected.
+    assert shaped(outlook, "const $json = {error: {message: 'Forbidden'}}; " + TRIGGER_ITEM)["attachments"] == ""
+    names = {n["name"]: n for n in gmail["nodes"]}[integrations.NAMES_NODE]
+    assert names["onError"] == "continueRegularOutput" and names["parameters"]["method"] == "GET"
+    assert {q["name"]: q["value"] for q in names["parameters"]["queryParameters"]["parameters"]}["fields"] == integrations.GMAIL_PARTS
+    graph = {n["name"]: n for n in outlook["nodes"]}[integrations.NAMES_NODE]["parameters"]
+    assert "/v1.0/me/messages/" in graph["url"] and graph["queryParameters"]["parameters"] == [{"name": "$select", "value": "name,isInline"}]
+
+
+@NEEDS_NODE
+def test_attachment_names_are_bounded_whatever_the_sender_attaches():
+    outlook = integrations.signed_in_collector("outlook", "help@", CREDENTIAL, "p", "e", SINCE)
+    many = shaped(outlook, "const $json = {value: Array.from({length: 30}, (_, i) => ({name: 'f' + i + '.pdf'}))}; " + TRIGGER_ITEM)
+    assert many["attachments"].split("\n") == [f"f{i}.pdf" for i in range(20)]  # 20 at most
+    long = shaped(outlook, "const $json = {value: Array.from({length: 20}, () => ({name: 'n'.repeat(5000)}))}; " + TRIGGER_ITEM)
+    lines = long["attachments"].split("\n")
+    assert len(long["attachments"]) == 2000 and all(len(line) <= 200 for line in lines)  # each name 200, the field 2000

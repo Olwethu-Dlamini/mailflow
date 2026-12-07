@@ -47,7 +47,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        240,
+        480,
         0
       ],
       "parameters": {
@@ -56,7 +56,7 @@
             {
               "id": "1090684b-ac62-5f68-8e6d-d44067a81560",
               "name": "message_id",
-              "value": "={{ String($json.internetMessageId || ('<' + $json.receivedDateTime + '|' + $json.subject + '>')).slice(0, 998) }}",
+              "value": "={{ String($('New support@ email').item.json.internetMessageId || ('<' + $('New support@ email').item.json.receivedDateTime + '|' + $('New support@ email').item.json.subject + '>')).slice(0, 998) }}",
               "type": "string"
             },
             {
@@ -74,31 +74,37 @@
             {
               "id": "410c3f1d-4b9d-51d7-98f7-1cebe533288f",
               "name": "from_name",
-              "value": "={{ String(($json.from && $json.from.emailAddress && $json.from.emailAddress.name) || '').slice(0, 200) }}",
+              "value": "={{ String(($('New support@ email').item.json.from && $('New support@ email').item.json.from.emailAddress && $('New support@ email').item.json.from.emailAddress.name) || '').slice(0, 200) }}",
               "type": "string"
             },
             {
               "id": "0981b02b-3a95-5fa5-9dc8-1df1e3680656",
               "name": "from_address",
-              "value": "={{ String(($json.from && $json.from.emailAddress && $json.from.emailAddress.address) || '').slice(0, 320) }}",
+              "value": "={{ String(($('New support@ email').item.json.from && $('New support@ email').item.json.from.emailAddress && $('New support@ email').item.json.from.emailAddress.address) || '').slice(0, 320) }}",
               "type": "string"
             },
             {
               "id": "b2a7e58c-7411-529f-8830-7f80d564e372",
               "name": "subject",
-              "value": "={{ String($json.subject || '(no subject)').slice(0, 500) }}",
+              "value": "={{ String($('New support@ email').item.json.subject || '(no subject)').slice(0, 500) }}",
               "type": "string"
             },
             {
               "id": "df24330f-1842-5767-9f6e-e68b0a1689a8",
               "name": "received_at",
-              "value": "={{ $json.receivedDateTime ? new Date($json.receivedDateTime).toISOString() : $now.toISO() }}",
+              "value": "={{ $('New support@ email').item.json.receivedDateTime ? new Date($('New support@ email').item.json.receivedDateTime).toISOString() : $now.toISO() }}",
               "type": "string"
             },
             {
               "id": "adb831ce-4877-5ade-ab00-bae75c06e71d",
               "name": "body",
-              "value": "={{ (($json.body && $json.body.contentType === 'text') ? String($json.body.content || '') : String(($json.body && $json.body.content) || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ')).slice(0, 4000) }}",
+              "value": "={{ (($('New support@ email').item.json.body && $('New support@ email').item.json.body.contentType === 'text') ? String($('New support@ email').item.json.body.content || '') : String(($('New support@ email').item.json.body && $('New support@ email').item.json.body.content) || '').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ')).slice(0, 4000) }}",
+              "type": "string"
+            },
+            {
+              "id": "c29b41db-2245-5d9b-9ae2-6a3162ffde5d",
+              "name": "attachments",
+              "value": "={{ (($json.value || []).filter(a => !a.isInline).map(a => a.name)).map(n => String(n || '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim().slice(0, 200)).filter(n => n).slice(0, 20).join('\\n').slice(0, 2000) }}",
               "type": "string"
             }
           ]
@@ -112,7 +118,7 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1,
       "position": [
-        480,
+        720,
         0
       ],
       "parameters": {
@@ -120,10 +126,42 @@
         "workflowId": "PROCESS_EMAIL_WORKFLOW_ID",
         "options": {}
       }
+    },
+    {
+      "id": "789cfc05-bb62-5ed0-ab2b-c49685c4a0c7",
+      "name": "Attachment names",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://graph.microsoft.com/v1.0/me/messages/' + encodeURIComponent($json.id) + '/attachments' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$select",
+              "value": "name,isInline"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "name": "MailFlow · support@ (Microsoft)"
+        }
+      }
     }
   ],
   "connections": {
-    "New support@ email": {
+    "Attachment names": {
       "main": [
         [
           {
@@ -139,6 +177,17 @@
         [
           {
             "node": "Process email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New support@ email": {
+      "main": [
+        [
+          {
+            "node": "Attachment names",
             "type": "main",
             "index": 0
           }
