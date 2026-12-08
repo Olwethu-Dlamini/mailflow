@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.3.2 - 2026-12-08
+
 - **The AI on your own server answers about four times faster**: the Ollama model now stays loaded
   (`keepAlive: -1m`) instead of being unloaded after a few idle minutes (5 by default), so an email no
   longer waits for it to load, and Ollama reuses the instructions it already read. Measured on a
