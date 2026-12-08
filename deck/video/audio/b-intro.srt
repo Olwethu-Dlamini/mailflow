@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:04,258
+This is MailFlow, and this video shows how it works for United Hacks.
+
+2
+00:00:04,208 --> 00:00:11,816
+Every email to the hackathon, from participants, sponsors, judges and the press, lands in one shared queue, already sorted.
+
+3
+00:00:11,816 --> 00:00:16,372
+The urgent ones get answered first, and nobody answers the same person twice.
+

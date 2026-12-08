@@ -17,6 +17,7 @@ for you.
 |---|---|
 | [deck/MailFlow-tour.mp4](deck/MailFlow-tour.mp4) | The full tour with chapters: the queue, taking and answering, Settings, the team |
 | [deck/MailFlow-teaser.mp4](deck/MailFlow-teaser.mp4) | One minute |
+| [deck/MailFlow-how-it-works.mp4](deck/MailFlow-how-it-works.mp4) | Under three minutes, for the United Hacks board: the problem, how MailFlow works, then the product |
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md), [PDF](deck/MailFlow-walkthrough.pdf) | Step by step, for the team and for admins |
 
 The screens show made-up emails (`deck/demo_server.py`), never real mail.

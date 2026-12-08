@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Opening an email shows the summary, topic, sender and next step, the names of any attachments, and the message itself. If the AI got a label wrong, one click corrects it.

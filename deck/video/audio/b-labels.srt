@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:01,975
+The labels are ours to decide.
+
+2
+00:00:01,925 --> 00:00:13,199
+The hackathon set already knows registration, teams, rules and judging, submissions, sponsorship, mentors, volunteers, logistics and prizes, and when each one is urgent.
+
+3
+00:00:13,199 --> 00:00:15,626
+Any rule can be changed in plain words.
+

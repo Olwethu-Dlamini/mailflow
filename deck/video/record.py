@@ -1,8 +1,8 @@
-"""Record a MailFlow video (the tour or the teaser) against deck/demo_server.py: made-up emails,
-stand-in n8n, so no real mail is ever on screen.
+"""Record a MailFlow video (the tour, the teaser or the board's how-it-works) against
+deck/demo_server.py: made-up emails, stand-in n8n, so no real mail is ever on screen.
 
 Run through make.sh, or from the app folder so Playwright and the app are importable:
-  cd app && uv run --group dev python ../deck/video/record.py tour|teaser
+  cd app && uv run --group dev python ../deck/video/record.py tour|teaser|board
 
 Writes frames-<video>/ (CDP screencast JPEGs, 1920x1080) and timeline-<video>.json (frame times and
 when each scene's narration starts), which build.py turns into the MP4.
@@ -29,6 +29,7 @@ sys.path.insert(0, str(REPO / "deck"))
 sys.path.insert(0, str(HERE))
 import demo_n8n
 import demo_server
+import explainers
 from narration import VIDEOS
 
 CHROME = os.environ.get("MAILFLOW_CHROME") or None  # None: Playwright's own Chromium
@@ -161,9 +162,10 @@ def scenes_for(page, rec):
             await wait(0.5)
             await rec.click(L("#open-settings"))
             await page.wait_for_selector(".set-page")
-        if section != "Mailboxes":
+        heading = L(f".set-section-head h2:text-is('{section}')")
+        if not await heading.is_visible():  # Settings opens on Mailboxes
             await rec.click(L(".set-nav-item", has_text=section))
-        await page.wait_for_selector(f".set-section-head h2:text-is('{section}')")
+        await heading.wait_for()
 
     async def add_mailbox(good_password_only):
         await rec.click(page.get_by_role("button", name="Add mailbox"))
@@ -431,6 +433,97 @@ def scenes_for(page, rec):
     async def t_close():
         await rec.click(page.get_by_role("button", name="Inbox"))
 
+    # --- how it works, for the board ------------------------------------------------------
+    async def b_intro():
+        await wait(1.0)
+        await rec.point(L("#list .item").first, pause=1.6)
+        await rec.point(L("#list .item .prio.High").first, pause=1.6)
+        for box in ("hello@", "sponsors@", "press@"):
+            await rec.point(L(f".nav-item[title='{box}']"), pause=0.8)
+
+    async def b_problem():
+        await page.goto(explainers.url(explainers.PROBLEM))  # the screencast carries on across the move
+        await wait(3.0)
+        await rec.point(L("li.late"), pause=2.5)
+        await rec.point(L("li.twice"), pause=1.5)
+
+    async def b_how():
+        start = time.time()
+        await page.goto(explainers.url(explainers.HOW))
+        text = next(words for name, _, words in VIDEOS["board"] if name == "b-how")
+        length = duration("b-how")
+        for n, word in enumerate(("One:", "Two:", "Three:", "Four:"), 1):  # each step lights as it is named
+            await asyncio.sleep(max(start + length * text.index(word) / len(text) - time.time(), 0))
+            await page.evaluate(f"show({n})")
+            await rec.point(L(".step").nth(n - 1), pause=0.3)
+
+    async def b_queue():
+        await page.goto("/")
+        await page.wait_for_selector("#list .item")
+        await rec.point(L("#list .item .prio.High").first, pause=1.4)
+        await rec.point(L("#list .item").nth(3), pause=0.8)
+        for view in ("Needs reply", "Mine", "Waiting on customer", "Done"):
+            await rec.point(L(f".nav-item[title='{view}']"), pause=0.6)
+
+    async def b_open():
+        await open_email("Visa invitation letter")
+        await wait(0.3)
+        await rec.point(L(".ai .summary"), pause=0.8)
+        await rec.point(L(".detail-tags"), pause=0.7)
+        await rec.point(L(".ai .next-step"), pause=0.5)
+        await rec.point(L(".attachments"), pause=1.2)
+        select = L(".detail-tags select[aria-label=Priority]")
+        await rec.point(select, pause=0.4)
+        await select.select_option("High")
+        await page.wait_for_function("() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')")
+        await rec.point(L(".ai-label"))
+
+    async def b_take():
+        await open_email("Can I still register?")
+        await rec.point(L("select[aria-label='Who has it']"), pause=0.5)
+        await page.keyboard.press("a")
+        await page.wait_for_selector("#activity li")
+        await rec.point(L("#list .item.selected .holder"), pause=0.8)
+        await rec.type(L("form.reply textarea"), "Hi Ayanda, there are a few places left on the waiting list. I've added you.", 16)
+        await page.keyboard.press("Control+Enter")
+        await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
+
+    async def b_connect():
+        await to_settings("Mailboxes")
+        await rec.click(page.get_by_role("button", name="Add mailbox"))
+        await wait(0.6)
+        form = L(".connect-form")
+        await rec.type(form.locator("input[name=label]"), "sponsors@", 40)
+        await rec.type(form.locator("input[name=shared]"), "sponsors@unitedhacks.example", 24)
+        await rec.point(form.get_by_role("button", name="Connect Microsoft 365"), pause=0.8)
+        await rec.point(form.get_by_role("button", name="Connect Google"), pause=0.6)
+        await rec.click(L(".tile", has_text="IMAP"))
+        password = L(".set-panel form input[name=password]")
+        await rec.point(password, pause=0.8)
+        await rec.point(L(".set-panel form").get_by_role("button", name="Connect", exact=True), pause=1.0)
+        await rec.click(L(".set-panel").get_by_role("button", name="Close"))
+
+    async def b_safe():
+        await to_settings("Team")
+        thabo = L(".set-row", has_text="Thabo Nkosi")
+        await rec.point(thabo.locator(".set-row-main"), pause=0.6)
+        await rec.click(thabo.locator("button[aria-expanded]"))
+        panel = L(".access-panel")
+        await rec.click(panel.get_by_text("Only these mailboxes"))
+        await rec.click(panel.locator("input[name=mailbox]").first)
+        await rec.point(panel, pause=1.0)
+        await to_settings("Mailboxes")
+        await page.wait_for_selector(".health:not(.running)")
+        await rec.point(L(".health-words"), pause=1.4)
+        await rec.point(L(".set-list .set-row").first.locator(".chip"), pause=1.0)
+        await to_settings("Alerts")
+        await rec.point(L(".set-card"), pause=0.6)
+
+    async def b_close():
+        await rec.click(page.get_by_role("button", name="Inbox"))
+        await wait(1.0)
+        await page.keyboard.press("1")
+
     return {
         "intro": intro, "theme": theme, "signin": signin, "queue": queue, "urgency": urgency, "open": open_, "correct": correct,
         "take": take, "reply": reply, "assign": assign, "views": views, "keys": keys, "filter": filter_, "health": health,
@@ -438,6 +531,8 @@ def scenes_for(page, rec):
         "close": close,
         "t-intro": t_intro, "t-queue": t_queue, "t-take": t_take, "t-add": t_add, "t-ai": t_ai, "t-team": t_team,
         "t-close": t_close,
+        "b-intro": b_intro, "b-problem": b_problem, "b-how": b_how, "b-queue": b_queue, "b-open": b_open,
+        "b-take": b_take, "b-connect": b_connect, "b-labels": labels_, "b-safe": b_safe, "b-close": b_close,
     }
 
 
@@ -464,7 +559,7 @@ async def main(video: str):
         page = await context.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        if video == "teaser":  # the teaser opens in the queue: sign in off camera
+        if video in ("teaser", "board"):  # these open in the queue: sign in off camera
             await page.goto("/login")
             await page.fill("#login-form input[name=email]", ADMIN)
             await page.fill("#login-form input[name=password]", PASSWORD)

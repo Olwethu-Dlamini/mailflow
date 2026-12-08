@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:01,265
+This is the queue.
+
+2
+00:00:01,215 --> 00:00:04,268
+High-priority emails come first, then the oldest.
+
+3
+00:00:04,268 --> 00:00:10,230
+The views on the left show what needs a reply, what is mine, what waits on the other side, and what is done.
+

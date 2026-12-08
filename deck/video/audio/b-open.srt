@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:07,311
+Opening an email shows the summary, topic, sender and next step, the names of any attachments, and the message itself.
+
+2
+00:00:07,261 --> 00:00:10,362
+If the AI got a label wrong, one click corrects it.
+

@@ -11,6 +11,10 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
   Mistral) for good. New installs and Settings → AI model (choosing Ollama) set it; an existing
   install gets it by choosing Ollama there once more, or in n8n (Ollama Chat Model → Options → Keep
   Alive `-1m`).
+- **How it works, for the United Hacks board**: a new narrated video (`deck/MailFlow-how-it-works.mp4`,
+  under three minutes): the hackathon's mail before MailFlow, the four steps from collecting to
+  replying, then the queue, an email with its attachments, signing a mailbox in, the labels, and how
+  it is kept safe. Made by `deck/video/make.sh board` from the demo data.
 
 ## 1.3.1 - 2026-12-07
 

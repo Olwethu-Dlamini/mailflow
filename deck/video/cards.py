@@ -1,4 +1,5 @@
-"""Title and end cards (1920x1080 PNG) in MailFlow's own colours, for build.py."""
+"""Title and end cards (1920x1080 PNG) in MailFlow's own colours, for build.py: title.png and end.png
+for the tour and the teaser, board-title.png and board-end.png for the board's how-it-works."""
 
 import asyncio
 import os
@@ -26,6 +27,10 @@ CARDS = {
     "<p class=small>Product walkthrough</p>",
     "end": LOGO
     + "<h1>MailFlow</h1><p>One queue, every mailbox, <b>nothing missed.</b></p>"
+    "<p class=small>mailflow.22112002.xyz</p>",
+    "board-title": LOGO + "<h1>MailFlow</h1><p>How it works for <b>United Hacks</b></p>"
+    "<p class=small>Every hackathon mailbox, one calm queue</p>",
+    "board-end": LOGO + "<h1>Thank you</h1><p>MailFlow · one queue for every <b>United Hacks</b> mailbox</p>"
     "<p class=small>mailflow.22112002.xyz</p>",
 }
 

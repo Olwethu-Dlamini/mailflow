@@ -1,0 +1,20 @@
+1
+00:00:00,100 --> 00:00:02,347
+MailFlow fixes that in four steps.
+
+2
+00:00:02,297 --> 00:00:06,167
+One: it collects every new email from each mailbox within a minute.
+
+3
+00:00:06,167 --> 00:00:15,062
+Two: clear cases, like newsletters, are sorted by simple rules; everything else is read by an AI model on our own server, so no email leaves it.
+
+4
+00:00:15,062 --> 00:00:21,888
+Three: each email gets a topic, an urgency, a one-line summary and a next step, and lands in one queue.
+
+5
+00:00:21,888 --> 00:00:27,261
+Four: an organiser takes it and replies from the same address, in the same conversation.
+
