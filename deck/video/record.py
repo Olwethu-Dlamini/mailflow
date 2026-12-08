@@ -565,6 +565,14 @@ async def main(video: str):
             await page.fill("#login-form input[name=password]", PASSWORD)
             await page.click("#login-form button[type=submit]")
             await page.wait_for_selector(".item")
+            if video == "board":  # the demo pauses press@ for the tour's health scene; the board sees all well
+                resumed = await page.request.post("/api/integrations/mailboxes/press@/resume", headers={"x-mailflow": "1"})
+                assert resumed.ok, await resumed.text()
+                status = await (await page.request.get("/api/integrations/status")).json()
+                if left := [c["title"] for c in status["checks"] if c["state"] in ("warn", "fail")]:
+                    print("board: health still shows", left)
+                await page.reload()
+                await page.wait_for_selector(".item")
         else:
             await page.goto("/")
             await page.wait_for_selector(".wl-hero")
