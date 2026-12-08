@@ -1,0 +1,1 @@
+en-US-AndrewNeural	This is the queue. High-priority emails come first, then the oldest. The views on the left show what needs a reply, what is mine, what waits on the other side, and what is done.

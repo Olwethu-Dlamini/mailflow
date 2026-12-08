@@ -1,6 +1,6 @@
-"""What the videos say: the full tour (chapters) and the one-minute teaser. Each scene is
-(name, chapter shown on screen, words). record.py plays one action per scene name and holds each
-scene until its words have been said."""
+"""What the videos say: the full tour (chapters), the one-minute teaser, and how it works for the
+United Hacks board. Each scene is (name, chapter shown on screen, words). record.py plays one action
+per scene name and holds each scene until its words have been said."""
 
 VOICE = "en-US-AndrewNeural"
 
@@ -100,5 +100,45 @@ TEASER = [
      "MailFlow. One queue, every mailbox, nothing missed."),
 ]
 
-VIDEOS = {"tour": TOUR, "teaser": TEASER}
-SCENES = TOUR + TEASER  # every voice clip tts.sh makes
+# How MailFlow works, for the board of United Hacks (the hackathon it runs for): the problem, the four
+# steps (explainers.py draws both), then the product.
+BOARD = [
+    ("b-intro", "MailFlow",
+     "This is MailFlow, and this video shows how it works for United Hacks. Every email to the hackathon, from "
+     "participants, sponsors, judges and the press, lands in one shared queue, already sorted. The urgent ones get "
+     "answered first, and nobody answers the same person twice."),
+    ("b-problem", "Today: three inboxes",
+     "Today the hackathon's mail is spread over several inboxes: hello, sponsors and press. Near a deadline, "
+     "hundreds of emails arrive. A sponsor's question can sit under fifty registration emails, two organisers can "
+     "answer the same person, and nobody knows what is still open."),
+    ("b-how", "How it works",
+     "MailFlow fixes that in four steps. One: it collects every new email from each mailbox within a minute. Two: "
+     "clear cases, like newsletters, are sorted by simple rules; everything else is read by an AI model on our own "
+     "server, so no email leaves it. Three: each email gets a topic, an urgency, a one-line summary and a next step, "
+     "and lands in one queue. Four: an organiser takes it and replies from the same address, in the same conversation."),
+    ("b-queue", "One queue",
+     "This is the queue. High-priority emails come first, then the oldest. The views on the left show what needs a "
+     "reply, what is mine, what waits on the other side, and what is done."),
+    ("b-open", "One email",
+     "Opening an email shows the summary, topic, sender and next step, the names of any attachments, and the message "
+     "itself. If the AI got a label wrong, one click corrects it."),
+    ("b-take", "Taking and replying",
+     "To avoid double answers, an organiser takes the email, and their name shows on it for everyone. The reply "
+     "leaves from the hackathon's own address, and the email moves to Waiting on customer."),
+    ("b-connect", "Connecting a mailbox",
+     "Connecting a mailbox takes a minute. Sign in with Google or Microsoft 365, including shared mailboxes like "
+     "sponsors, or use an app password for any other provider. MailFlow tests the sign-in before it changes anything."),
+    ("b-labels", "Labels for United Hacks",
+     "The labels are ours to decide. The hackathon set already knows registration, teams, rules and judging, "
+     "submissions, sponsorship, mentors, volunteers, logistics and prizes, and when each one is urgent. Any rule can "
+     "be changed in plain words."),
+    ("b-safe", "Safe and looked after",
+     "Each organiser has their own account, with two-step sign-in, and sees only the mailboxes they are given. A "
+     "health check watches every connection. If a mailbox stops collecting, MailFlow restarts it, and urgent emails "
+     "and problems go to a Telegram chat. Everything is backed up every night."),
+    ("b-close", "Thank you",
+     "That is MailFlow: one queue for every hackathon mailbox, sorted, shared and safe. Thank you."),
+]
+
+VIDEOS = {"tour": TOUR, "teaser": TEASER, "board": BOARD}
+SCENES = TOUR + TEASER + BOARD  # every voice clip tts.sh makes

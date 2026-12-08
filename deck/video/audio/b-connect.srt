@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:02,215
+Connecting a mailbox takes a minute.
+
+2
+00:00:02,165 --> 00:00:10,302
+Sign in with Google or Microsoft 365, including shared mailboxes like sponsors, or use an app password for any other provider.
+
+3
+00:00:10,302 --> 00:00:13,331
+MailFlow tests the sign-in before it changes anything.
+

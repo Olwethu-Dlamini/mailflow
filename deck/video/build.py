@@ -1,6 +1,6 @@
-"""Assemble deck/MailFlow-<video>.mp4 (tour or teaser) from frames-<video>/ + timeline-<video>.json
+"""Assemble deck/MailFlow-<video>.mp4 (tour, teaser or board) from frames-<video>/ + timeline-<video>.json
 (record.py), audio/ (tts.sh) and the cards (cards.py): title card, the recording with each scene's
-chapter on top and the words as captions below, end card. Run: python3 build.py tour|teaser"""
+chapter on top and the words as captions below, end card. Run: python3 build.py tour|teaser|board"""
 
 import json
 import subprocess
@@ -12,8 +12,10 @@ from narration import VIDEOS
 HERE = Path(__file__).resolve().parent
 VIDEO = sys.argv[1] if len(sys.argv) > 1 else "tour"
 PLAN = VIDEOS[VIDEO]
-TITLE, END, FADE = (4.0, 6.0, 0.6) if VIDEO == "tour" else (2.5, 4.0, 0.4)
-OUT = HERE.parent / f"MailFlow-{VIDEO}.mp4"
+SHORT = VIDEO == "teaser"  # quicker cards, chapters without numbers
+TITLE, END, FADE = (2.5, 4.0, 0.4) if SHORT else (4.0, 6.0, 0.6)
+CARD_TITLE, CARD_END = ("board-title.png", "board-end.png") if VIDEO == "board" else ("title.png", "end.png")
+OUT = HERE.parent / f"MailFlow-{'how-it-works' if VIDEO == 'board' else VIDEO}.mp4"
 
 timeline = json.loads((HERE / f"timeline-{VIDEO}.json").read_text())
 frames, scenes, end = timeline["frames"], dict(timeline["scenes"]), timeline["end"]
@@ -51,9 +53,9 @@ cues.sort()
 for i in range(len(cues) - 1):
     cues[i] = (cues[i][0], min(cues[i][1], cues[i + 1][0]), cues[i][2])
 
-# Chapters: the scene's title, top left, from its start to the next scene's (numbered in the tour).
+# Chapters: the scene's title, top left, from its start to the next scene's (numbered but in the teaser).
 starts = [scenes[name] - t0 for name, _, _ in PLAN] + [main_len]
-chapters = [(starts[i], starts[i + 1], f"{i + 1:02d}  {chapter}" if VIDEO == "tour" else chapter)
+chapters = [(starts[i], starts[i + 1], chapter if SHORT else f"{i + 1:02d}  {chapter}")
             for i, (_, chapter, _) in enumerate(PLAN)]
 
 # PlayRes = the frame, so sizes and margins below are in pixels.
@@ -70,9 +72,9 @@ ass += [f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Caption,,0,0,0,,{t}" for a, b,
 ass += [f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Chapter,,0,0,0,,{t}" for a, b, t in chapters]
 (HERE / f"captions-{VIDEO}.ass").write_text("\n".join(ass) + "\n")
 
-inputs = ["-loop", "1", "-t", str(TITLE), "-i", "title.png",
+inputs = ["-loop", "1", "-t", str(TITLE), "-i", CARD_TITLE,
           "-f", "concat", "-safe", "0", "-i", f"frames-{VIDEO}.txt",
-          "-loop", "1", "-t", str(END), "-i", "end.png"]
+          "-loop", "1", "-t", str(END), "-i", CARD_END]
 audio = []
 for i, (name, _, _) in enumerate(PLAN):
     inputs += ["-i", f"audio/{name}.mp3"]

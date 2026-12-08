@@ -1,0 +1,1 @@
+en-US-AndrewNeural	This is MailFlow, and this video shows how it works for United Hacks. Every email to the hackathon, from participants, sponsors, judges and the press, lands in one shared queue, already sorted. The urgent ones get answered first, and nobody answers the same person twice.

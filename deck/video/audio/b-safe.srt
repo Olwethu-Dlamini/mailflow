@@ -1,0 +1,16 @@
+1
+00:00:00,100 --> 00:00:05,881
+Each organiser has their own account, with two-step sign-in, and sees only the mailboxes they are given.
+
+2
+00:00:05,831 --> 00:00:07,970
+A health check watches every connection.
+
+3
+00:00:07,970 --> 00:00:14,304
+If a mailbox stops collecting, MailFlow restarts it, and urgent emails and problems go to a Telegram chat.
+
+4
+00:00:14,304 --> 00:00:16,251
+Everything is backed up every night.
+

@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:05,737
+Today the hackathon's mail is spread over several inboxes: hello, sponsors and press.
+
+2
+00:00:05,687 --> 00:00:08,367
+Near a deadline, hundreds of emails arrive.
+
+3
+00:00:08,367 --> 00:00:16,360
+A sponsor's question can sit under fifty registration emails, two organisers can answer the same person, and nobody knows what is still open.
+

@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Connecting a mailbox takes a minute. Sign in with Google or Microsoft 365, including shared mailboxes like sponsors, or use an app password for any other provider. MailFlow tests the sign-in before it changes anything.
