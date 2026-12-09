@@ -25,43 +25,95 @@ says the same in short, with the keys.
 
 ![The MailFlow page](../docs/images/app/queue.png)
 
-*The screenshot is from before the current look (purple, P1 labels); the layout is the same.*
+Laid out like Front's inbox (decision M19): a grey frame with the **sidebar** on it, one white card
+with the **list** and the **open email**, an **app panel** that opens beside it, and the **app icons**
+on the right (Contact, AI, Activity, Mailboxes). On a phone the sidebar is a drawer, one pane shows
+at a time, and a panel covers the screen (the email's ⋮ menu opens them).
 
-Three panes, after Front, Help Scout and Superhuman: the sidebar (search, views with counts,
-mailboxes, refresh state, the account menu; it collapses to icons with `[`), the queue, and the
-open email (action bar, AI card, the message, the reply box). On a phone the sidebar is a drawer
-and one pane shows at a time.
+**The sidebar.** At the top, search (the magnifier, or `/`) and **+** for a new message.
+
+| Section | Holds |
+|---|---|
+| **Open** | everything still to do: open, and not snoozed. Buttons above the list: All · Mine · Unassigned |
+| **Mentioned** | emails where a teammate @mentioned you in a comment you have not seen yet |
+| **Later** | snoozed emails and those waiting on the customer. Buttons: All · Snoozed · Waiting |
+| **Done** | done in the last 30 days |
+| **Drafts** | replies and new messages you started and did not send (kept in this browser) |
+| **More → Everything** | every email of the last 30 days, in any state |
+| **Pinned** | High priority, and the topics you pin from the filter menu (pins are kept in this browser) |
+| **Views** | Needs reply; Unassigned |
+| **Shared** | all mailboxes, and each one (a click narrows the list to it) |
+| **Assigned conversations** | each teammate with the open emails they hold |
+
+The filter icon at the top of the list narrows it by topic, sender or mailbox; what is chosen shows
+as chips you can remove. Each row shows the sender and time (a red pill instead of the time when it
+is late), the subject, then a one-line preview, who holds it, its comment count and up to two labels.
+A purple dot marks an email you have not opened in this browser.
 
 Each email has a priority: **High** (answer today; late after 4 h), **Medium** (within a day; late
 after 24 h) or **Low** (no rush). The working views list High first, then the oldest first. Emails
 sorted before the rename say P1, P2, P3 in n8n; the page shows them as High, Medium, Low.
 
-**Light or dark.** The theme button next to your name (and in the corner of the sign-in page)
-steps through **System → Light → Dark**. The choice is kept in this browser only; System follows
-the device. The page uses neutral greys and the Inter font, which ships with the app
-(`static/inter.woff2`, SIL Open Font License, `static/inter-OFL.txt`), so no font is fetched from
-anywhere else.
+**The open email.** The header has the subject, ⋮ (needs-a-reply, reply, comment, the panels), the
+clock (**Later**), who holds it, and its status (Open, Waiting, Done). Under it: the mailbox, the
+teammates in the conversation, attachments, how many things happened (opens Activity), the labels,
+and a line with what the AI made of it and the next step.
+
+**The thread.** The conversation, oldest first: earlier emails from the same sender with the same
+subject (MailFlow has no thread id from n8n, so `Re:`/`Fwd:` are set aside and sender + subject decide),
+the replies sent from MailFlow, what happened (taken, marked, snoozed), and the team's comments.
+Earlier emails and replies are folded to one line; a click opens them. Replies sent before 1.4 show as
+an activity line only.
+
+**Comments.** The bar at the bottom of the email is for the team only: nothing in it is ever sent to
+the customer. Type `@` to pick a teammate who sees that mailbox; they find the email under
+**Mentioned** until they open it. Enter sends, Shift+Enter starts a new line. You can delete your own
+comments (an admin can delete any).
+
+**Later (snooze).** The clock (or `H`) offers later today, tomorrow, the weekend, next week, a time
+you pick, or *until they reply* (Waiting). A snoozed email waits in Later and comes back to Open by
+itself when its time comes, marked **Snooze ended** until someone opens it. Done or a reply ends the
+snooze.
+
+**Reply and new message.** The reply arrow on the email (or `R`) opens the reply in place of the
+comment bar; it is sent in the same conversation and the email moves to Waiting. **+** (or `C`) opens
+a new message: pick the mailbox it goes from (those that can send), one address, a subject and the
+text. What you type in either is kept as a draft in this browser until it is sent.
+
+**The app panel.** **Contact**: the sender, their type, first email, how many they sent, their usual
+topic, and their conversations (a click opens one). **AI**: the summary, the next step, and the
+priority, topic and needs-a-reply labels, which you can change. **Activity**: who did what, newest
+first. **Mailboxes**: the mailboxes you see, how many emails each holds, and whether replies and new
+messages can go out from it (admins get a link to Settings → Mailboxes).
+
+**Light or dark.** The theme button at the bottom of the sidebar (and in the corner of the sign-in
+page) steps through **System → Light → Dark**. The choice is kept in this browser only; System follows
+the device. The page uses the Inter font, which ships with the app (`static/inter.woff2`, SIL Open
+Font License, `static/inter-OFL.txt`), so no font is fetched from anywhere else.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
 | `J` / `K` | next / previous email | `E` | Done |
-| `/` | search the list | `W` | replied, waiting on the customer |
-| `1`–`6` | Needs reply, Mine, High priority, Waiting, Done, Everything | `U` | reopen |
+| `/` | search the list | `H` | Later: snooze until… |
+| `1`–`5` | Open, Later, Done, High priority, Needs reply | `W` | replied, waiting on the customer |
+| `C` | new message | `U` | reopen |
 | `Esc` | close the email (in Settings: back to the inbox) | `R` | write a reply (`Ctrl`+`Enter` sends) |
-| `?` | all shortcuts | `Z` | undo the last status change |
-| `[` | collapse the sidebar | `A` | take the email, or let yours go |
+| `?` | all shortcuts | `M` | write a comment for the team |
+| `[` | collapse the sidebar | `Z` | undo the last change |
+| | | `A` | take the email, or let yours go |
 
-Marking an email Done or Waiting opens the next one in the list, with Undo in the toast.
+Marking an email Done, Waiting or Later opens the next one in the list, with Undo in the toast.
+Addresses from before 1.4 (`?view=mine`, `?view=waiting`) open Open → Mine and Later → Waiting.
 
-**Who has it.** Anyone can take an email (Take, or `A`): their name shows on it in the queue and
-it is under their **Mine** view. Staff can only take an email nobody has, or let theirs go; an admin
-gives any email to anyone, or to nobody. Each email keeps its **activity**: who took it, replied,
-marked it or corrected it, and when. Both live in the app's SQLite file (`assignments`, `activity`),
-not in n8n, and are pruned 120 days on.
+**Who has it.** Anyone can take an email (Take, or `A`): their name shows on it, it is under Open →
+Mine, and under their name in Assigned conversations. Staff can only take an email nobody has, or let
+theirs go; an admin gives any email to anyone, or to nobody. Assignments, activity, snoozes, comments,
+mentions and the replies sent live in the app's SQLite file (`assignments`, `activity`, `snoozes`,
+`comments`, `mentions`, `sent`), not in n8n, and are pruned 120 days on.
 
-**Correcting the AI.** The priority, topic and needs-a-reply labels on the open email are menus:
-a change is written to the n8n table, `sorted_by` becomes `person`, and the email moves to where it
-now belongs at once.
+**Correcting the AI.** In the AI panel (the **+** next to the labels opens it) the priority, topic and
+needs-a-reply are menus: a change is written to the n8n table, `sorted_by` becomes `person`, and the
+email moves to where it now belongs at once.
 
 ## Settings (admins)
 

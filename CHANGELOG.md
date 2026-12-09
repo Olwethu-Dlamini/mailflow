@@ -4,6 +4,26 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **The page looks and works like Front.** The sidebar sits on a grey frame with **Open**,
+  **Mentioned**, **Later**, **Done**, **Drafts** and More → Everything, then Pinned (High priority and
+  the topics you pin), Views (Needs reply, Unassigned), the shared mailboxes, and each teammate with
+  the emails they hold. Above the list: All · Mine · Unassigned (Later: All · Snoozed · Waiting) and a
+  filter menu. Rows are plain: an unread dot, name, time, subject, a one-line preview, two labels.
+  The purple accent is back. Keys: `1`–`5` are now Open, Later, Done, High priority, Needs reply;
+  old links to Mine and Waiting still open the same emails.
+- **Later (snooze).** The clock on an email (or `H`) snoozes it until later today, tomorrow, the
+  weekend, next week or a time you pick; it comes back to Open by itself, marked *Snooze ended*.
+- **Comments for the team, with @mentions.** A bar under every email for notes nobody outside sees;
+  type `@` to bring in a teammate, who finds the email under Mentioned.
+- **The whole conversation.** An email shows the earlier ones from the same sender on the same
+  subject, the replies sent from MailFlow, what happened to it and the comments, oldest first.
+- **A panel on the right**: Contact (the sender's other conversations, first email, usual topic), AI
+  (summary, next step, and the labels to correct), Activity, and Mailboxes.
+- **New message (+ or `C`)** from any mailbox that can send: over its SMTP settings, or through its
+  reply workflow in n8n. The app adds the new-message path to existing reply workflows (signed-in
+  Gmail and Outlook mailboxes, and MailFlow · Reply) when it starts, after saving a copy of each.
+- **Drafts**: an unsent reply or new message is kept in your browser and listed under Drafts.
+
 ## 1.3.2 - 2026-12-08
 
 - **The AI on your own server answers about four times faster**: the Ollama model now stays loaded
