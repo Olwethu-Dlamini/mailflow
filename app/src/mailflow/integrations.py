@@ -621,7 +621,8 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
     the email is looked up in the data table (only one of this mailbox), found in the mailbox by its
     Message-ID, answered in its conversation, set to waiting; the answer is sent, cannot or not_found.
     Outlook answers through Graph with Mail.Read + Mail.Send only (n8n's Outlook node would need Mail.ReadWrite);
-    a shared mailbox (`shared`) under /users/{address}, with Mail.Read.Shared + Mail.Send.Shared."""
+    a shared mailbox (`shared`) under /users/{address}, with Mail.Read.Shared + Mail.Send.Shared.
+    It sends new messages too (with_new_messages)."""
     text = "$('Reply webhook').first().json.body.text"
     nodes = [
         _node("Reply webhook", WEBHOOK, 2, [0, 0], {
@@ -686,7 +687,7 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
         _respond("Respond cannot", "cannot", [660, 140]),
         _respond("Respond not found", "not_found", [1100, 40]),
     ]
-    return {
+    workflow = {
         "name": f"MailFlow · Reply from {label}",
         "settings": {"executionOrder": "v1", "errorWorkflow": errors_id},
         "nodes": nodes,
@@ -700,6 +701,88 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
             "Set waiting": _link("Respond sent"),
         },
     }
+    _add_new_messages(workflow)
+    return workflow
+
+
+# --- new messages, through the reply workflows -------------------------------------------------------
+
+
+NEW_MESSAGE = "New message?"
+CAN_SEND = "Can send?"
+SEND_NEW = "Send new message"
+SENT_NEW = "Respond new sent"
+CANNOT_SEND = "Respond new cannot"
+NEW_NODES = (NEW_MESSAGE, CAN_SEND, SEND_NEW, SENT_NEW, CANNOT_SEND)
+ADDRESS = "^[^@\\s<>,;]+@[^@\\s<>,;]+\\.[^@\\s<>,;]+$"  # one address, as the app checks it
+
+
+def with_new_messages(workflow: dict) -> dict | None:
+    """A copy of a reply workflow (MailFlow · Reply, or a signed-in mailbox's) that also sends a new
+    message when the app posts {mode: "new", to, subject, text}; None when it does already, or when it is
+    not one the app knows how to change (see _add_new_messages)."""
+    if any(node.get("name") == NEW_MESSAGE for node in workflow.get("nodes", [])):
+        return None
+    changed = copy.deepcopy(workflow)
+    return changed if _add_new_messages(changed) else None
+
+
+def _add_new_messages(workflow: dict) -> bool:
+    """Adds, in place, the branch that sends a new message: the webhook links to "New message?", whose
+    other output goes on to what the webhook linked to, so a reply (no mode) runs as before; the nodes
+    right of the webhook move one place right to make room. The message goes out the way "Send reply"
+    answers, with its credential: the Gmail node, or Graph's sendMail on the mailbox "Find in mailbox"
+    reads (Mail.Send, or Mail.Send.Shared under /users/{address}). False, and nothing changed, when there
+    is no webhook or no "Send reply" of either kind, or a node already has one of the new names (n8n
+    names must stay unique)."""
+    nodes = workflow.get("nodes", [])
+    hook = next((node for node in nodes if node.get("type") == WEBHOOK), None)
+    reply = next((node for node in nodes if node.get("name") == "Send reply"), None)
+    if hook is None or reply is None or any(node.get("name") in NEW_NODES for node in nodes):
+        return False
+    x, y = hook.get("position", [0, 0])
+    at = [x + 3 * SPACING, y - 320]
+    credentials = copy.deepcopy(reply.get("credentials") or {})
+    if reply.get("type") == GMAIL:
+        send = _node(SEND_NEW, GMAIL, reply.get("typeVersion", 2.1), at, {
+            "resource": "message", "operation": "send", "sendTo": "={{ $json.body.to }}", "subject": "={{ $json.body.subject }}",
+            "emailType": "text", "message": "={{ $json.body.text }}", "options": {"appendAttribution": False},
+        }, webhookId=str(uuid.uuid4()), credentials=credentials)
+    elif reply.get("type") == HTTP_REQUEST:
+        find = next((node for node in nodes if node.get("name") == "Find in mailbox"), {})
+        messages = (find.get("parameters") or {}).get("url")
+        if not isinstance(messages, str) or not messages.startswith(GRAPH) or not messages.endswith("/messages"):
+            return False
+        graph = {key: reply["parameters"][key] for key in ("authentication", "nodeCredentialType") if key in reply.get("parameters", {})}
+        message = ("{ message: { subject: $json.body.subject, body: { contentType: 'Text', content: $json.body.text }, "
+                   "toRecipients: [{ emailAddress: { address: $json.body.to } }] }, saveToSentItems: true }")
+        # Graph answers 202 with no body: alwaysOutputData lets the answer be sent after it.
+        send = _node(SEND_NEW, HTTP_REQUEST, reply.get("typeVersion", 4.2), at, {
+            "method": "POST", "url": messages.removesuffix("/messages") + "/sendMail", **graph,
+            "sendBody": True, "specifyBody": "json", "jsonBody": f"={{{{ JSON.stringify({message}) }}}}", "options": {},
+        }, alwaysOutputData=True, credentials=credentials)
+    else:
+        return False
+    for node in nodes:
+        if node.get("position") and node["position"][0] > x:
+            node["position"] = [node["position"][0] + SPACING, node["position"][1]]
+    nodes += [
+        _if(NEW_MESSAGE, [x + SPACING, y], _condition("={{ String($json.body.mode || '') }}", "equals", "new")),
+        _if(CAN_SEND, [x + 2 * SPACING, y - 320],
+            _condition("={{ String($json.body.to || '').trim() }}", "regex", ADDRESS),
+            _condition("={{ String($json.body.subject || '').trim() }}", "notEmpty", single=True),
+            _condition("={{ String($json.body.text || '').trim() }}", "notEmpty", single=True)),
+        send,
+        _respond(SENT_NEW, "sent", [x + 4 * SPACING, y - 320]),
+        _respond(CANNOT_SEND, "cannot", [x + 3 * SPACING, y - 180]),
+    ]
+    links = workflow.setdefault("connections", {})
+    outputs = (links.get(hook["name"]) or {}).get("main") or [[]]
+    links[hook["name"]] = _link(NEW_MESSAGE)
+    links[NEW_MESSAGE] = {"main": [_link(CAN_SEND)["main"][0], outputs[0] or []]}
+    links[CAN_SEND] = _link(SEND_NEW, CANNOT_SEND)
+    links[SEND_NEW] = _link(SENT_NEW)
+    return True
 
 
 # --- bringing an older install's Process email up to date ---------------------------------------------------

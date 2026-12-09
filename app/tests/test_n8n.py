@@ -294,6 +294,29 @@ async def test_send_reply_refused_or_odd_answer_raises_engine_down():
         await engine(lambda request: httpx.Response(200, json={"result": "maybe"})).send_reply(1, "<a>", "x")
 
 
+async def test_send_new_posts_a_new_message_to_the_same_webhooks_with_the_secret():
+    sent = []
+
+    def handler(request):
+        sent.append(request)
+        return httpx.Response(200, json={"result": "sent" if len(sent) == 1 else "cannot"})
+
+    e = engine(handler)
+    assert await e.send_new("", "ana@example.com", "Your order", "Hello Ana") == "sent"
+    assert await e.send_new("mailflow/reply/abc123", "ana@example.com", "Your order", "Hello Ana") == "cannot"
+    assert [str(r.url) for r in sent] == ["http://n8n:5678/webhook/mailflow/reply", "http://n8n:5678/webhook/mailflow/reply/abc123"]
+    assert all(r.headers["X-MailFlow-Secret"] == "reply-secret" for r in sent)
+    assert json.loads(sent[0].content) == {"mode": "new", "to": "ana@example.com", "subject": "Your order", "text": "Hello Ana"}
+    assert e.version == 0  # no email of the list was answered
+
+
+async def test_send_new_refused_or_odd_answer_raises_engine_down():
+    for answer in (httpx.Response(403, text="Authorization data is wrong!"), httpx.Response(200, json={"result": "not_found"}),
+                   httpx.Response(200, text="Workflow was started")):
+        with pytest.raises(EngineDown):
+            await engine(lambda request, a=answer: a).send_new("", "ana@example.com", "Hi", "x")
+
+
 async def test_a_reply_sent_while_the_first_read_is_under_way_is_not_lost():
     release = asyncio.Event()
 

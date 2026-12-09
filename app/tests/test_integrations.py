@@ -7,6 +7,7 @@ refuse what the real ones refuse where it matters (wrong fields, keys, passwords
 import asyncio
 import dataclasses
 import json
+import re
 import sys
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -763,3 +764,47 @@ def test_the_status_check_and_the_mailbox_list_show_what_the_watchdog_did(world)
     n8n.refuse.clear()
     assert boss.post("/api/integrations/mailboxes/sponsors@/pause", headers=H).status_code == 200  # the admin takes it back
     assert checks(boss, "Mailbox sponsors@")["Collecting"]["detail"].startswith("Paused")
+
+
+# --- new messages, sent through the reply workflows -------------------------------------------------
+
+
+def outputs(workflow: dict, name: str) -> list[list[str]]:
+    """The nodes each output of the node named links to, in order."""
+    return [[link["node"] for link in group] for group in workflow["connections"][name]["main"]]
+
+
+@pytest.mark.parametrize(("kind", "shared"), [("gmail", ""), ("outlook", ""), ("outlook", "desk@contoso.example")])
+def test_a_reply_workflow_sends_a_new_message_and_answers_a_reply_as_before(kind, shared):
+    credential = {"id": "cred-box", "name": "MailFlow · support@"}
+    secret = {"id": "cred-secret", "name": "MailFlow app secret"}
+    workflow = integrations.reply_workflow(kind, "support@", credential, secret, "tbl-1", ERRORS_ID, shared)
+    nodes = {n["name"]: n for n in workflow["nodes"]}
+    assert outputs(workflow, "Reply webhook") == [["New message?"]]
+    (mode,) = nodes["New message?"]["parameters"]["conditions"]["conditions"]
+    assert (mode["leftValue"], mode["operator"]["operation"], mode["rightValue"]) == ("={{ String($json.body.mode || '') }}", "equals", "new")
+    # Anything but mode "new" (a reply posts no mode) goes on to the reply nodes, linked as they were.
+    assert outputs(workflow, "New message?") == [["Can send?"], ["Get email"]]
+    assert outputs(workflow, "Get email") == [["Can reply?"]]
+    assert outputs(workflow, "Can reply?") == [["Find in mailbox"], ["Respond cannot"]]
+    assert outputs(workflow, "Found?") == [["Send reply"], ["Respond not found"]]
+    assert outputs(workflow, "Can send?") == [["Send new message"], ["Respond new cannot"]]
+    assert outputs(workflow, "Send new message") == [["Respond new sent"]]
+    assert nodes["Respond new sent"]["parameters"]["responseBody"] == '{"result":"sent"}'
+    assert nodes["Respond new cannot"]["parameters"]["responseBody"] == '{"result":"cannot"}'
+    address = next(c["rightValue"] for c in nodes["Can send?"]["parameters"]["conditions"]["conditions"] if c["operator"]["operation"] == "regex")
+    assert re.search(address, "ana@example.com") and not any(re.search(address, a) for a in ("ana@example", "a@b.co, c@d.co", "Ana <a@b.co>"))
+    send = nodes["Send new message"]
+    assert send["credentials"] == nodes["Send reply"]["credentials"] and send["credentials"] != {}
+    if kind == "gmail":
+        assert (send["type"], send["parameters"]["operation"], send["parameters"]["emailType"]) == (integrations.GMAIL, "send", "text")
+        assert (send["parameters"]["sendTo"], send["parameters"]["subject"], send["parameters"]["message"]) == (
+            "={{ $json.body.to }}", "={{ $json.body.subject }}", "={{ $json.body.text }}")
+    else:  # Graph's sendMail on the same mailbox the reply is found in: Mail.Send (.Shared) is enough
+        assert nodes["Find in mailbox"]["parameters"]["url"] == integrations.graph_mailbox(shared) + "/messages"
+        assert (send["type"], send["parameters"]["method"]) == (integrations.HTTP_REQUEST, "POST")
+        assert send["parameters"]["url"] == integrations.graph_mailbox(shared) + "/sendMail"
+        assert send["parameters"]["nodeCredentialType"] == "microsoftOutlookOAuth2Api"
+        body = send["parameters"]["jsonBody"]
+        assert all(part in body for part in ("toRecipients", "address: $json.body.to", "subject: $json.body.subject", "contentType: 'Text'"))
+    assert integrations.with_new_messages(workflow) is None  # nothing left to add
