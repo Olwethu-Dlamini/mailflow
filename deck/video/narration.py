@@ -15,8 +15,8 @@ TOUR = [
      "Each person has their own account. They sign in with their email and password, or with Google when the "
      "organisation turns that on."),
     ("queue", "The queue",
-     "The queue opens on Needs reply. High-priority emails come first, then the oldest. On the left are the views: "
-     "Needs reply, Mine, High priority, Waiting on customer, Done and Everything, each with a count, and every "
+     "The queue opens on Open. High-priority emails come first, then the oldest. On the left are the views: "
+     "Open, Later, Done, High priority, Needs reply and Everything, each with a count, and every "
      "mailbox below them."),
     ("urgency", "High, Medium, Low",
      "Each email gets one of three urgencies. High means answer today: safety, deadlines and money. Medium means "
@@ -32,13 +32,13 @@ TOUR = [
      "To stop double answers, a team member takes the email. Their name shows on it in the queue, it appears under "
      "Mine, and every email keeps a short log of who did what."),
     ("reply", "Replying",
-     "The reply goes out from the same mailbox, in the same conversation, and the email moves to Waiting on customer."),
+     "The reply goes out from the same mailbox, in the same conversation, and the email moves to Later."),
     ("assign", "Handing an email over",
      "An admin can also give an email to someone else, or to nobody, from the same menu. The person it is given to "
      "finds it under Mine."),
-    ("views", "Waiting and Done",
-     "Waiting on customer holds the emails that were answered and wait for the other side. Done holds the finished "
-     "ones. Everything shows all of them, and Reopen puts an email back in the queue."),
+    ("views", "Later and Done",
+     "Later holds the emails that were answered and wait for the other side. Done holds the finished "
+     "ones. Everything shows all of them, and the status Open puts an email back in the queue."),
     ("keys", "Keyboard",
      "Everything also works from the keyboard. J and K move through the list, E marks an email done and opens the "
      "next one, and Z undoes it."),
@@ -124,7 +124,7 @@ BOARD = [
      "itself. If the AI got a label wrong, one click corrects it."),
     ("b-take", "Taking and replying",
      "To avoid double answers, an organiser takes the email, and their name shows on it for everyone. The reply "
-     "leaves from the hackathon's own address, and the email moves to Waiting on customer."),
+     "leaves from the hackathon's own address, and the email moves to Later."),
     ("b-connect", "Connecting a mailbox",
      "Connecting a mailbox takes a minute. Sign in with Google or Microsoft 365, including shared mailboxes like "
      "sponsors, or use an app password for any other provider. MailFlow tests the sign-in before it changes anything."),
