@@ -1,6 +1,6 @@
 """Talking to mail servers directly: checking the IMAP or SMTP sign-in an admin entered, and sending a
 reply over SMTP in the same conversation (In-Reply-To and References name the email answered, so the
-customer's mail app threads it).
+customer's mail app threads it), or a new message over SMTP.
 
 These calls block (imaplib, smtplib); the web app runs them in a worker thread. Connections are
 always encrypted: IMAP over TLS (port 993), SMTP over TLS (465) or upgraded with STARTTLS (587).
@@ -144,6 +144,24 @@ def reply_message(smtp: Smtp, to_name: str, to_address: str, subject: str, messa
     if MESSAGE_ID.fullmatch(message_id):
         message["In-Reply-To"] = message_id
         message["References"] = message_id
+    message.set_content(text)
+    return message
+
+
+def new_message(smtp: Smtp, to_address: str, subject: str, text: str) -> EmailMessage:
+    """A new email as it will leave: from the mailbox, to one address, in no thread."""
+    to_address = to_address.strip()
+    if not ADDRESS.fullmatch(to_address):
+        raise MailError("Write one email address.")
+    message = EmailMessage()
+    try:
+        message["From"] = formataddr((_one_line(smtp.from_name), smtp.from_address))
+        message["To"] = to_address
+        message["Subject"] = _one_line(subject) or "(no subject)"
+    except ValueError:  # a subject that decodes to a line break
+        raise MailError("This subject cannot go into an email.") from None
+    message["Date"] = formatdate(usegmt=True)
+    message["Message-ID"] = make_msgid(domain=smtp.from_address.rpartition("@")[2] or None)
     message.set_content(text)
     return message
 

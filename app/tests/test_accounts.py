@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from test_web import ORIGIN, PASSWORD, SETTINGS, FakeEngine
 
 from mailflow import auth, cli, mailer
-from mailflow.store import FORMER_NAME, Store
+from mailflow.store import FORMER, FORMER_NAME, Store
 from mailflow.vault import Vault
 from mailflow.web import create_app
 
@@ -212,6 +212,8 @@ def test_deleting_removes_everything_kept_about_the_person_and_frees_their_email
     store.set_assignee(7, staff.id, NOW, expected=None)
     store.add_activity(7, staff.id, "took it", NOW)
     store.add_activity(8, staff.id, "marked it Done", NOW)
+    store.add_comment(8, staff.id, "Refunded", [], NOW)
+    store.add_comment(8, user(store, "boss@example.com").id, "Thanks", [staff.id], NOW)
 
     assert store.delete_user(staff.id, NOW + 1) == [7]
 
@@ -220,6 +222,7 @@ def test_deleting_removes_everything_kept_about_the_person_and_frees_their_email
     assert [(e["name"], e["text"]) for e in store.activity(7)] == [
         (None, "A former team member's email went back to the queue"), (FORMER_NAME, "took it")]
     assert store.activity(8)[0]["name"] == FORMER_NAME
+    assert [(c["user_id"], c["name"], c["mentions"]) for c in store.comments([8])] == [(FORMER, FORMER_NAME, []), (1, "Boss", [])]
     for table in ("sessions", "user_mailboxes", "user_totp", "recovery_codes", "password_resets"):
         assert store._run(f"SELECT COUNT(*) FROM {table} WHERE user_id = ?", (staff.id,))[0][0] == 0
     assert store.failures_since(f"email:{staff.email}", 0) == 0
@@ -228,6 +231,7 @@ def test_deleting_removes_everything_kept_about_the_person_and_frees_their_email
     new_id = store.add_user("new@example.com", "Newcomer", auth.hash_password(PASSWORD), is_admin=False)
     assert new_id == staff.id
     assert store.activity(8)[0]["name"] == FORMER_NAME
+    assert store.comments([8])[0]["name"] == FORMER_NAME
 
 
 def test_the_last_active_admin_cannot_be_deleted(store):

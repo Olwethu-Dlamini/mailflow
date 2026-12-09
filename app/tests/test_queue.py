@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mailflow.queue import build, page, summarize, with_priority
+from mailflow.queue import build, contact, page, summarize, thread_key, with_priority
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
@@ -75,12 +75,19 @@ def test_views_select_the_right_rows():
     assert ids(build(rows, "waiting", "", "", "", NOW)) == [2]
     assert ids(build(rows, "done", "", "", "", NOW)) == [1]
     assert ids(build(rows, "reply", "", "", "", NOW)) == [4]
-    assert build(rows, "reply", "", "", "", NOW)["counts"] == {"reply": 1, "mine": 0, "high": 1, "waiting": 1, "done": 1, "all": 4}
+    assert build(rows, "reply", "", "", "", NOW)["counts"] == {
+        "open": 2, "later": 1, "done": 1, "high": 1, "reply": 1, "mentioned": 0, "unassigned": 2, "mine": 0}
 
 
-def test_the_old_p1_view_name_is_not_a_view_any_more():
-    inbox = build([row(1, "High"), row(2, "Low", needs_reply=False)], "p1", "", "", "", NOW)
-    assert (inbox["view"], ids(inbox)) == ("reply", [1])
+@pytest.mark.parametrize(("view", "pill", "said"), [
+    ("p1", "all", "Unknown view."),  # the old name of High
+    ("nonsense", "all", "Unknown view."),
+    ("done", "mine", "Unknown filter."),
+    ("open", "snoozed", "Unknown filter."),
+])
+def test_a_view_or_filter_that_is_not_one_is_refused(view, pill, said):
+    with pytest.raises(ValueError, match=said):
+        page([row(1)], view, "", "", "", NOW, pill=pill)
 
 
 @pytest.mark.parametrize(("stored", "read"), [
@@ -107,16 +114,10 @@ def test_mine_is_my_assigned_emails_that_are_not_done_sorted_like_the_queue():
     rows = [row(1, "Medium", hours_ago=5), row(2, "High", hours_ago=1), row(3, status="done"), row(4)]
     assigned = {1: 7, 2: 7, 3: 7, 4: 8}
     inbox = build(rows, "mine", "", "", "", NOW, assigned, me=7)
-    assert ids(inbox) == [2, 1]
+    assert (inbox["view"], inbox["pill"], ids(inbox)) == ("open", "mine", [2, 1])
     assert inbox["counts"]["mine"] == 2
     assert [item["assignee"] for item in inbox["items"]] == [7, 7]
     assert ids(build(rows, "mine", "", "", "", NOW, assigned, me=9)) == []
-
-
-def test_unknown_view_falls_back_to_needs_reply():
-    inbox = build([row(1), row(2, status="done")], "nonsense", "", "", "", NOW)
-    assert inbox["view"] == "reply"
-    assert ids(inbox) == [1]
 
 
 def test_mailbox_topic_and_sender_filters_combine():
@@ -171,8 +172,103 @@ def test_a_cursor_that_is_not_one_is_refused():
 
 def test_the_summary_counts_every_row_whatever_page_is_shown():
     rows = [row(i, priority="High" if i % 2 else "Low", status="done" if i % 5 == 0 else "open") for i in range(1, 301)]
-    summary = summarize(rows).json({}, None)
+    summary = summarize(rows).json(NOW.timestamp(), {}, None)
     assert summary["total"] == 300
     assert summary["counts"]["done"] == 60
     assert summary["counts"]["high"] == sum(1 for i in range(1, 301) if i % 2 and i % 5)
-    assert summary["counts"]["all"] == 300
+    assert summary["counts"]["open"] == 240
+
+
+# --- views, pills, snoozes and mentions -------------------------------------------------
+
+LATER = NOW.timestamp() + 3600  # a snooze that ends in an hour
+
+
+def test_open_holds_open_emails_that_are_not_snoozed():
+    rows = [row(1), row(2, status="waiting"), row(3, status="done"), row(4), row(5, needs_reply=False)]
+    inbox = build(rows, "open", "", "", "", NOW, snoozes={4: LATER})
+    assert ids(inbox) == [1, 5]
+    assert inbox["counts"]["open"] == 2
+
+
+def test_later_holds_waiting_and_snoozed_emails_and_its_pills_split_them():
+    rows = [row(1, status="waiting", hours_ago=1), row(2, hours_ago=2), row(3, hours_ago=3), row(4, status="done")]
+    snoozes = {2: LATER + 60, 3: LATER, 4: LATER}  # a done email stays in Done, snoozed or not
+    inbox = build(rows, "later", "", "", "", NOW, snoozes=snoozes)
+    assert ids(inbox) == [3, 2, 1] and inbox["counts"]["later"] == 3
+    assert ids(page(rows, "later", "", "", "", NOW, pill="waiting", snoozes=snoozes)) == [1]
+    snoozed = page(rows, "later", "", "", "", NOW, pill="snoozed", snoozes=snoozes, limit=1)
+    assert ids(snoozed) == [3]  # the soonest to wake first
+    assert ids(page(rows, "later", "", "", "", NOW, pill="snoozed", snoozes=snoozes, after=snoozed["next"])) == [2]
+    assert snoozed["items"][0]["snoozed_until"] == LATER
+
+
+def test_a_snoozed_email_is_back_in_open_once_its_time_came_and_reads_as_woken():
+    rows = [row(1, "High")]
+    asleep = build(rows, "open", "", "", "", NOW, snoozes={1: LATER})
+    assert ids(asleep) == [] and asleep["counts"]["open"] == 0 and asleep["counts"]["high"] == 0
+    awake = build(rows, "open", "", "", "", NOW + timedelta(hours=2), snoozes={1: LATER})
+    assert ids(awake) == [1] and awake["counts"]["open"] == 1 and awake["counts"]["later"] == 0
+    assert (awake["items"][0]["snoozed_until"], awake["items"][0]["woke"]) == (None, True)
+    assert build(rows, "open", "", "", "", NOW)["items"][0]["woke"] is False
+
+
+def test_the_mine_and_unassigned_pills_and_the_held_counts():
+    rows = [row(1), row(2), row(3), row(4, status="waiting"), row(5)]
+    assigned = {1: 7, 2: 8, 4: 7, 5: 7}
+    snoozes = {5: LATER}  # held, but put away
+    inbox = build(rows, "open", "", "", "", NOW, assigned, me=7, pill="mine", snoozes=snoozes)
+    assert ids(inbox) == [1]
+    assert ids(page(rows, "open", "", "", "", NOW, assigned, me=7, pill="unassigned", snoozes=snoozes)) == [3]
+    assert ids(page(rows, "reply", "", "", "", NOW, assigned, me=8, pill="mine", snoozes=snoozes)) == [2]
+    assert (inbox["counts"]["mine"], inbox["counts"]["unassigned"]) == (1, 1)
+    assert inbox["held"] == {"7": 1, "8": 1}
+
+
+def test_who_shows_only_the_emails_one_person_holds():
+    rows = [row(1), row(2), row(3, status="done")]
+    assigned = {1: 7, 2: 8, 3: 8}
+    assert ids(page(rows, "open", "", "", "", NOW, assigned, me=7, who=8)) == [2]
+    assert ids(page(rows, "all", "", "", "", NOW, assigned, who=8)) == [3, 2]
+    assert ids(page(rows, "open", "", "", "", NOW, assigned, who=9)) == []
+
+
+def test_old_view_names_open_the_same_lists():
+    rows = [row(1, status="waiting"), row(2), row(3)]
+    waiting = page(rows, "waiting", "", "", "", NOW, snoozes={2: LATER})
+    assert (waiting["view"], waiting["pill"], ids(waiting)) == ("later", "waiting", [1])
+
+
+def test_mentioned_lists_my_unseen_mentions_newest_first_whatever_their_status():
+    rows = [row(1, hours_ago=5), row(2, status="done", hours_ago=1), row(3)]
+    inbox = build(rows, "mentioned", "", "", "", NOW, mentioned={1, 2, 99}, comments={1: 2})
+    assert ids(inbox) == [2, 1]
+    assert inbox["counts"]["mentioned"] == 2  # 99 is not in this list (another mailbox, or gone)
+    assert [(item["mentioned"], item["comments"]) for item in inbox["items"]] == [(True, 0), (True, 2)]
+    assert build(rows, "open", "", "", "", NOW, mentioned={1})["items"][-1]["mentioned"] is False
+
+
+@pytest.mark.parametrize(("subject", "key"), [
+    ("Visa letter", "visa letter"),
+    ("Re: Visa letter", "visa letter"),
+    ("RE:Fwd:  re : Visa   letter", "visa letter"),
+    ("AW: SV: Fw: Visa letter", "visa letter"),
+    ("Reply needed: visa letter", "reply needed: visa letter"),
+])
+def test_the_thread_key_is_the_sender_and_the_subject_without_reply_prefixes(subject, key):
+    assert thread_key({"from_address": " Ann@Example.com ", "subject": subject}) == ("ann@example.com", key)
+
+
+def test_the_contact_card_counts_a_senders_emails_and_their_usual_topic():
+    ann = {"from_name": "Ann", "from_address": "ann@example.com"}
+    rows = [
+        row(1, hours_ago=50, type="Visa", subject="Visa letter", **ann),
+        row(2, hours_ago=10, type="Visa", subject="Re: Visa letter", status="done", **ann),
+        row(3, hours_ago=5, type="Logistics", subject="Hotel", mailbox="sales", **ann),
+        row(4, hours_ago=1, type="Logistics", subject="Hotel", from_address="bob@example.com"),
+    ]
+    card = contact(rows, rows[0], {3: 7})
+    assert (card["name"], card["address"], card["count"], card["usual_topic"]) == ("Ann", "ann@example.com", 3, "Visa")
+    assert card["mailboxes"] == ["gmail", "sales"]
+    assert card["first_at"] == (NOW - timedelta(hours=50)).timestamp()
+    assert [(c["id"], c["status"], c["assignee"]) for c in card["conversations"]] == [(3, "open", 7), (2, "done", None)]

@@ -2,15 +2,23 @@ import copy
 import dataclasses
 import json
 import re
+import sys
+from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from mailflow import auth
+from mailflow import auth, mailer
 from mailflow.config import Settings
+from mailflow.integrations import reply_path
 from mailflow.n8n import EngineDown
 from mailflow.store import Store
+from mailflow.vault import Vault
 from mailflow.web import create_app
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deck"))
+from demo_n8n import GOOD_PASSWORD, FakeSmtp
 
 ORIGIN = "https://mailflow.example"
 PASSWORD = "correct horse battery"
@@ -43,6 +51,8 @@ class FakeEngine:
         self.replies = []
         self.reply_paths = []  # the webhook each reply went to ("" for MailFlow · Reply)
         self.reply_result = "sent"
+        self.new_messages = []  # (path, to, subject, text) of each new message sent through n8n
+        self.new_result = "sent"
         self.stale = False
         self.ready = True
         self.capped = False  # the row cap (Settings.row_cap) left no email out
@@ -87,6 +97,11 @@ class FakeEngine:
         self.replies.append((message_id, text))
         self.reply_paths.append(path)
         return self.reply_result
+
+    async def send_new(self, path, to, subject, text):
+        self._check()
+        self.new_messages.append((path, to, subject, text))
+        return self.new_result
 
 
 @pytest.fixture
@@ -422,7 +437,7 @@ def test_the_inbox_comes_a_page_at_a_time_and_the_next_page_follows_on(world):
     first = client.get("/api/inbox?view=all")
     assert first.headers["content-encoding"] == "gzip"  # a list compresses well
     first = first.json()
-    assert (len(first["items"]), first["matched"], first["counts"]["all"]) == (100, 250, 250)
+    assert (len(first["items"]), first["matched"], first["counts"]["open"]) == (100, 250, 250)
     assert first["items"][0]["id"] == 250  # Everything: newest first
     seen = [item["id"] for item in first["items"]]
     after = first["next"]
@@ -486,3 +501,112 @@ def test_the_watchdog_looks_every_five_minutes_unless_set_and_zero_switches_it_o
         monkeypatch.setenv("MAILFLOW_WATCHDOG_MINUTES", wrong)
         with pytest.raises(SystemExit, match="MAILFLOW_WATCHDOG_MINUTES"):
             config.from_env()
+
+
+# --- sending: replies on record, and new messages ---------------------------------------------------
+
+SMTP = {"host": "smtp.example.com", "port": 587, "security": "starttls", "user": "sales@example.com",
+        "from_address": "sales@example.com", "from_name": "Example Sales"}
+KEY = Fernet.generate_key().decode()
+
+
+@pytest.fixture
+def sending(monkeypatch):
+    """The 22112002 mailbox sends over SMTP (the stand-in server); gmail through n8n (MailFlow · Reply)."""
+    monkeypatch.setattr(mailer, "SMTP", FakeSmtp)
+    monkeypatch.setattr(mailer, "SMTP_SSL", FakeSmtp)
+    FakeSmtp.sent, FakeSmtp.recipients = [], []
+    store = Store(":memory:")
+    boss = store.add_user("boss@example.com", "Boss", auth.hash_password(PASSWORD), is_admin=True)
+    store.add_user("staff@example.com", "Staff", auth.hash_password(PASSWORD), is_admin=False)
+    store.save_smtp("22112002", json.dumps(SMTP), Vault(KEY).seal(GOOD_PASSWORD), boss, 0.0)
+    engine = FakeEngine()
+    engine.rows[1].update(from_name="Ann Buyer", from_address="ann@buyer.example")
+    client = TestClient(create_app(dataclasses.replace(SETTINGS, secret_key=KEY), engine, store), base_url=ORIGIN)
+    login(client)
+    return client, engine, store
+
+
+def sent_rows(store):
+    return [dict(r) for r in store._run("SELECT row_id, mailbox, to_address, subject, text FROM sent ORDER BY id")]
+
+
+def message(**changes):
+    return {"mailbox": "22112002", "to": "bea@client.example", "subject": "Your order", "text": "It ships today.", **changes}
+
+
+def test_a_reply_after_a_comment_sends_only_the_reply_and_is_kept_on_record(sending):
+    client, engine, store = sending
+    assert client.post("/api/emails/2/comments", json={"text": "Ask about the discount first"}, headers=H).status_code == 200
+    assert client.post("/api/emails/2/reply", json={"text": "Here is the quote."}, headers=H).status_code == 200
+    assert FakeSmtp.sent[-1].get_content().strip() == "Here is the quote."
+    assert client.post("/api/emails/1/reply", json={"text": "Refund done"}, headers=H).status_code == 200  # gmail, through n8n
+    assert sent_rows(store) == [
+        {"row_id": 2, "mailbox": "22112002", "to_address": "ann@buyer.example", "subject": "Re: Quote", "text": "Here is the quote."},
+        {"row_id": 1, "mailbox": "gmail", "to_address": "", "subject": "Re: Charged twice", "text": "Refund done"},
+    ]
+
+
+def test_a_reply_that_did_not_go_is_not_on_record(sending):
+    client, engine, store = sending
+    saved = store.mailbox("22112002")
+    store.save_smtp("22112002", json.dumps({**SMTP, "host": "unreachable.example"}), saved["smtp_secret"], 1, 0.0)
+    assert client.post("/api/emails/2/reply", json={"text": "Hi"}, headers=H).status_code == 400
+    engine.reply_result = "not_found"
+    assert client.post("/api/emails/1/reply", json={"text": "Hi"}, headers=H).status_code == 404
+    assert sent_rows(store) == []
+
+
+def test_a_new_message_goes_out_over_smtp_in_no_thread_and_is_kept_on_record(sending):
+    client, engine, store = sending
+    response = client.post("/api/messages", json=message(subject="  Your\norder "), headers=H)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"result": "sent"}
+    sent = FakeSmtp.sent[-1]
+    assert (sent["From"], sent["To"], sent["Subject"]) == ("Example Sales <sales@example.com>", "bea@client.example", "Your order")
+    assert sent["In-Reply-To"] is None and sent["References"] is None and sent["Message-ID"]
+    assert sent.get_content().strip() == "It ships today."
+    assert FakeSmtp.recipients == [["bea@client.example"]]
+    assert engine.new_messages == []
+    assert sent_rows(store) == [{"row_id": None, "mailbox": "22112002", "to_address": "bea@client.example",
+                                 "subject": "Your order", "text": "It ships today."}]
+    assert client.get("/api/inbox").json()["send_mailboxes"] == ["22112002", "gmail"]
+
+
+def test_a_new_message_from_gmail_or_a_signed_in_mailbox_goes_through_n8n(sending):
+    client, engine, store = sending
+    store.save_oauth("team@", "outlook", "team@example.com", "wf", "cred", "reply-wf", 1, 0.0)
+    assert client.post("/api/messages", json=message(mailbox="gmail"), headers=H).status_code == 200
+    assert client.post("/api/messages", json=message(mailbox="team@"), headers=H).status_code == 200
+    assert engine.new_messages == [
+        ("", "bea@client.example", "Your order", "It ships today."),
+        (reply_path("team@"), "bea@client.example", "Your order", "It ships today."),
+    ]
+    assert [row["mailbox"] for row in sent_rows(store)] == ["gmail", "team@"]
+
+
+@pytest.mark.parametrize(("changes", "said"), [
+    ({"to": "two@client.example, three@client.example"}, "Write one email address."),
+    ({"to": "Bea <bea@client.example>"}, "Write one email address."),
+    ({"to": "bea"}, "Write one email address."),
+    ({"subject": "  "}, "Write a subject (at most 300 characters)."),
+    ({"subject": "x" * 301}, "Write a subject (at most 300 characters)."),
+    ({"text": " "}, "Write a message first (at most 20,000 characters)."),
+    ({"mailbox": "elsewhere@"}, "New messages from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes."),
+])
+def test_a_new_message_must_have_one_address_a_subject_text_and_a_mailbox_that_sends(sending, changes, said):
+    client, engine, store = sending
+    response = client.post("/api/messages", json=message(**changes), headers=H)
+    assert (response.status_code, response.json()) == (400, {"error": said})
+    assert FakeSmtp.sent == [] and engine.new_messages == [] and sent_rows(store) == []
+
+
+def test_a_new_message_that_did_not_go_saves_nothing(sending):
+    client, engine, store = sending
+    saved = store.mailbox("22112002")
+    store.save_smtp("22112002", json.dumps({**SMTP, "host": "unreachable.example"}), saved["smtp_secret"], 1, 0.0)
+    refused = client.post("/api/messages", json=message(), headers=H)
+    assert refused.status_code == 400 and refused.json()["error"].startswith("Not sent: Could not reach unreachable.example")
+    engine.new_result = "cannot"
+    assert client.post("/api/messages", json=message(mailbox="gmail"), headers=H).json() == {"error": "Not sent: n8n refused this message."}
+    assert sent_rows(store) == []

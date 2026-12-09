@@ -7,6 +7,7 @@ The email itself lives in n8n's data table; rows here refer to it by its row id.
 
 import sqlite3
 import threading
+from collections.abc import Collection
 from dataclasses import dataclass
 
 SCHEMA = """
@@ -155,6 +156,43 @@ CREATE TABLE IF NOT EXISTS alerts_sent (
     key TEXT PRIMARY KEY,
     at REAL NOT NULL
 );
+-- An email put away until a time (the Later view). The row stays after the time passed, until someone
+-- opens the email: until then the list marks it as woken.
+CREATE TABLE IF NOT EXISTS snoozes (
+    row_id INTEGER PRIMARY KEY,
+    until REAL NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    at REAL NOT NULL
+);
+-- The team's comments on an email, never sent to the customer, and whom each one mentions.
+CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY,
+    row_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    at REAL NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_row ON comments(row_id, at);
+CREATE TABLE IF NOT EXISTS mentions (
+    comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    seen_at REAL,          -- NULL: the person has not opened the email since
+    PRIMARY KEY (comment_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS mentions_user ON mentions(user_id, seen_at);
+-- What the app sent: replies (row_id: the email answered) and new messages (row_id NULL), written
+-- once the mail server or n8n took them.
+CREATE TABLE IF NOT EXISTS sent (
+    id INTEGER PRIMARY KEY,
+    row_id INTEGER,
+    mailbox TEXT NOT NULL,
+    to_address TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    text TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sent_row ON sent(row_id, at);
 """
 NOTES_SECONDS = 120 * 24 * 3600  # n8n deletes emails after 90 days; notes on them go a month later
 # Added after the first release: an existing users table gets the column on start.
@@ -199,6 +237,11 @@ class User:
     @property
     def google_only(self) -> bool:
         return self.pw_hash == NO_PASSWORD
+
+
+def _marks(values: Collection) -> str:
+    """The "?, ?, ..." of an IN (...) list with one mark per value."""
+    return ", ".join("?" * len(values))
 
 
 def normal_email(email: str) -> str:
@@ -289,9 +332,9 @@ class Store:
 
     def delete_user(self, user_id: int, now: float) -> list[int]:
         """Remove the account and everything kept about it: sessions, failed logins, the Google link,
-        mailbox access, two-step sign-in and reset links. The emails it held go back to nobody (with an
-        activity line each); its past activity stays, shown as FORMER_NAME. ValueError for the last
-        active admin. Returns the emails that went back to the queue."""
+        mailbox access, two-step sign-in, reset links and mentions. The emails it held go back to nobody
+        (with an activity line each); its past activity, comments, replies and snoozes stay, shown as
+        FORMER_NAME. ValueError for the last active admin. Returns the emails that went back to the queue."""
         with self._lock, self._db:  # one transaction: committed whole, or rolled back
             self._db.execute("BEGIN")
             row = self._db.execute("SELECT email, is_admin, active FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -306,6 +349,9 @@ class Store:
             self._db.executemany(
                 "INSERT INTO activity (row_id, user_id, at, text) VALUES (?, ?, ?, ?)", [(r, SYSTEM, now, BACK_TO_QUEUE) for r in freed])
             self._db.execute("UPDATE activity SET user_id = ? WHERE user_id = ?", (FORMER, user_id))
+            for table in ("comments", "sent", "snoozes"):  # what they wrote, sent or put away stays, as FORMER's
+                self._db.execute(f"UPDATE {table} SET user_id = ? WHERE user_id = ?", (FORMER, user_id))
+            self._db.execute("DELETE FROM mentions WHERE user_id = ?", (user_id,))
             for table in ("sessions", "user_mailboxes", "user_totp", "recovery_codes", "password_resets"):
                 self._db.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))  # table names from the list above, never input
             self._db.execute("DELETE FROM mailbox_starts WHERE admin_id = ?", (user_id,))
@@ -480,7 +526,7 @@ class Store:
 
     def prune(self, failures_before: float, sessions_before: float, notes_before: float, starts_before: float, resets_before: float) -> None:
         """Drop failed logins, sessions, abandoned Google sign-ins, mailbox connects and reset links, and
-        notes and contact requests too old to matter."""
+        notes (and comments, replies sent and long-past snoozes) and contact requests too old to matter."""
         self._run("DELETE FROM login_failures WHERE at < ?", (failures_before,))
         self._run("DELETE FROM sessions WHERE created_at < ?", (sessions_before,))
         self._run("DELETE FROM google_starts WHERE created_at < ?", (starts_before,))
@@ -488,6 +534,10 @@ class Store:
         self._run("DELETE FROM password_resets WHERE created_at < ?", (resets_before,))
         self._run("DELETE FROM assignments WHERE at < ?", (notes_before,))
         self._run("DELETE FROM activity WHERE at < ?", (notes_before,))
+        self._run("DELETE FROM mentions WHERE comment_id IN (SELECT id FROM comments WHERE at < ?)", (notes_before,))
+        self._run("DELETE FROM comments WHERE at < ?", (notes_before,))
+        self._run("DELETE FROM sent WHERE at < ?", (notes_before,))
+        self._run("DELETE FROM snoozes WHERE until < ?", (notes_before,))
         # auth passes notes_before = now - NOTES_SECONDS: contact requests go CONTACT_SECONDS after they came.
         self._run("DELETE FROM contact_requests WHERE at < ?", (notes_before + NOTES_SECONDS - CONTACT_SECONDS,))
 
@@ -526,6 +576,101 @@ class Store:
             (SYSTEM, FORMER_NAME, row_id, limit),
         )
         return [{"at": row["at"], "name": row["name"], "text": row["text"]} for row in rows]
+
+    def events(self, row_ids: Collection[int]) -> list[dict]:
+        """The activity on these emails, oldest first, with who did it (user_id and name as in activity)."""
+        rows = self._run(
+            "SELECT a.row_id, a.user_id, a.at, a.text, CASE WHEN a.user_id = ? THEN NULL ELSE COALESCE(u.name, ?) END AS name"
+            f" FROM activity a LEFT JOIN users u ON u.id = a.user_id WHERE a.row_id IN ({_marks(row_ids)}) ORDER BY a.at, a.id",
+            (SYSTEM, FORMER_NAME, *row_ids),
+        )
+        return [dict(row) for row in rows]
+
+    # snoozes: row id → when the email comes back
+
+    def snoozes(self) -> dict[int, float]:
+        """Every snooze kept, woken ones too until their email is opened (queue.py tells them apart)."""
+        return {row["row_id"]: row["until"] for row in self._run("SELECT row_id, until FROM snoozes")}
+
+    def snooze(self, row_id: int, until: float, user_id: int, now: float) -> None:
+        self._run(
+            "INSERT INTO snoozes VALUES (?, ?, ?, ?) ON CONFLICT(row_id) DO UPDATE"
+            " SET until = excluded.until, user_id = excluded.user_id, at = excluded.at", (row_id, until, user_id, now))
+
+    def unsnooze(self, row_id: int, woken_by: float | None = None) -> bool:
+        """Remove the email's snooze; with `woken_by`, only one whose time came by then. False: there was none."""
+        with self._lock:
+            if woken_by is None:
+                return self._db.execute("DELETE FROM snoozes WHERE row_id = ?", (row_id,)).rowcount == 1
+            return self._db.execute("DELETE FROM snoozes WHERE row_id = ? AND until <= ?", (row_id, woken_by)).rowcount == 1
+
+    # comments and whom they mention
+
+    def add_comment(self, row_id: int, user_id: int, text: str, mentions: Collection[int], now: float) -> int:
+        with self._lock, self._db:  # one transaction: the comment and its mentions, or nothing
+            self._db.execute("BEGIN")
+            comment_id = self._db.execute(
+                "INSERT INTO comments (row_id, user_id, at, text) VALUES (?, ?, ?, ?)", (row_id, user_id, now, text)).lastrowid
+            self._db.executemany("INSERT OR IGNORE INTO mentions (comment_id, user_id) VALUES (?, ?)", [(comment_id, m) for m in mentions])
+            return comment_id
+
+    def _comments(self, where: str, args: tuple) -> list[dict]:
+        """Oldest first, with the writer's name (FORMER_NAME for a deleted account) and whom each mentions."""
+        rows = self._run(
+            "SELECT c.id, c.row_id, c.user_id, c.at, c.text, COALESCE(u.name, ?) AS name, group_concat(m.user_id) AS mentioned"
+            " FROM comments c LEFT JOIN users u ON u.id = c.user_id LEFT JOIN mentions m ON m.comment_id = c.id"
+            f" WHERE {where} GROUP BY c.id ORDER BY c.at, c.id",
+            (FORMER_NAME, *args),
+        )
+        return [
+            {"id": row["id"], "row_id": row["row_id"], "user_id": row["user_id"], "name": row["name"], "at": row["at"],
+             "text": row["text"], "mentions": sorted(int(m) for m in row["mentioned"].split(",")) if row["mentioned"] else []}
+            for row in rows
+        ]
+
+    def comments(self, row_ids: Collection[int]) -> list[dict]:
+        return self._comments(f"c.row_id IN ({_marks(row_ids)})", tuple(row_ids))
+
+    def comment(self, comment_id: int) -> dict | None:
+        found = self._comments("c.id = ?", (comment_id,))
+        return found[0] if found else None
+
+    def delete_comment(self, comment_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM mentions WHERE comment_id = ?", (comment_id,))
+            self._db.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+
+    def comment_counts(self) -> dict[int, int]:
+        return {row["row_id"]: row["n"] for row in self._run("SELECT row_id, COUNT(*) AS n FROM comments GROUP BY row_id")}
+
+    def unseen_mentions(self, user_id: int) -> set[int]:
+        """The emails where this person is mentioned in a comment and has not opened the email since."""
+        rows = self._run(
+            "SELECT DISTINCT c.row_id FROM mentions m JOIN comments c ON c.id = m.comment_id WHERE m.user_id = ? AND m.seen_at IS NULL",
+            (user_id,))
+        return {row["row_id"] for row in rows}
+
+    def see_mentions(self, row_id: int, user_id: int, now: float) -> None:
+        self._run(
+            "UPDATE mentions SET seen_at = ? WHERE user_id = ? AND seen_at IS NULL"
+            " AND comment_id IN (SELECT id FROM comments WHERE row_id = ?)", (now, user_id, row_id))
+
+    # what the app sent
+
+    def add_sent(self, row_id: int | None, mailbox: str, to_address: str, subject: str, text: str, user_id: int, now: float) -> None:
+        self._run(
+            "INSERT INTO sent (row_id, mailbox, to_address, subject, text, user_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (row_id, mailbox, to_address, subject, text, user_id, now))
+
+    def sent(self, row_ids: Collection[int]) -> list[dict]:
+        """The replies to these emails, oldest first, with the sender's name (FORMER_NAME for a deleted account)."""
+        rows = self._run(
+            "SELECT s.*, COALESCE(u.name, ?) AS name FROM sent s LEFT JOIN users u ON u.id = s.user_id"
+            f" WHERE s.row_id IN ({_marks(row_ids)}) ORDER BY s.at, s.id",
+            (FORMER_NAME, *row_ids),
+        )
+        return [dict(row) for row in rows]
 
     # what admins connected
 
