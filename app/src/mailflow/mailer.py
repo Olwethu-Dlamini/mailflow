@@ -18,8 +18,9 @@ TIMEOUT = 20
 SECURITY = ("ssl", "starttls")
 # A real Message-ID; emails without one were given "<date|subject>" by the collector, which answers nothing.
 MESSAGE_ID = re.compile(r"<[^<>\s]+@[^<>\s]+>")
-# One plain address: no list separators, quotes or comments that could name a second recipient.
-ADDRESS = re.compile(r'[^@\s<>,;:"()\[\]\\]+@[^@\s<>,;:"()\[\]\\]+\.[^@\s<>,;:"()\[\]\\]+')
+# One plain address: no list separators, quotes or comments that could name a second recipient. The
+# domain is dot-separated labels, so the pattern has one way to match and stays linear on any input.
+ADDRESS = re.compile(r'[^@\s<>,;:"()\[\]\\]+@[^@\s<>,;:"()\[\]\\.]+(?:\.[^@\s<>,;:"()\[\]\\.]+)+')
 NOT_ASCII = "The sign-in or password has characters the mail server cannot take: mail servers expect plain ASCII."
 
 # The classes used to connect; tests put stand-ins here.

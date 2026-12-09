@@ -48,7 +48,6 @@ MAILBOX_COOKIE = "mf_mailbox"  # the state of a mailbox being connected by signi
 REPLY_MAILBOXES = ["gmail"]  # MailFlow · Reply sends through the Gmail node only
 MAX_REPLY = 20_000
 MAX_SUBJECT = 300  # a new message's subject
-MAX_ADDRESS = 254  # characters in an email address (RFC 5321)
 MAX_COMMENT = 5_000
 MAX_SNOOZE = 366 * 24 * 3600  # seconds ahead a snooze may end
 PREVIEW = 160  # characters of an email's text shown for it in a conversation, when it has no summary
@@ -1022,7 +1021,7 @@ def create_app(
     @app.post("/api/messages")
     async def new_message(body: NewMessage, user: User = Depends(current_user)):
         to, subject, text = body.to.strip(), " ".join(body.subject.split()), body.text.strip()
-        if len(to) > MAX_ADDRESS or not mailer.ADDRESS.fullmatch(to):
+        if not mailer.ADDRESS.fullmatch(to):
             raise ApiError(400, "Write one email address.")
         if not subject or len(subject) > MAX_SUBJECT:
             raise ApiError(400, "Write a subject (at most 300 characters).")

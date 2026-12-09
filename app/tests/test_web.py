@@ -3,6 +3,7 @@ import dataclasses
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -599,6 +600,15 @@ def test_a_new_message_must_have_one_address_a_subject_text_and_a_mailbox_that_s
     response = client.post("/api/messages", json=message(**changes), headers=H)
     assert (response.status_code, response.json()) == (400, {"error": said})
     assert FakeSmtp.sent == [] and engine.new_messages == [] and sent_rows(store) == []
+
+
+def test_a_crafted_address_is_refused_at_once(sending):
+    """The earlier pattern took seconds on dots and odd characters after the @ (CodeQL py/polynomial-redos)."""
+    client, engine, store = sending
+    started = time.perf_counter()
+    response = client.post("/api/messages", json=message(to="a@" + ".!" * 30_000 + "@"), headers=H)
+    assert time.perf_counter() - started < 1  # the earlier pattern: about 30 s
+    assert (response.status_code, response.json()) == (400, {"error": "Write one email address."})
 
 
 def test_a_new_message_that_did_not_go_saves_nothing(sending):
