@@ -95,6 +95,20 @@ EMAILS = [
      "Planning an event? Get 20% off custom printed hoodies, stickers and lanyards this month.",
      "Marketing", "Vendor/Venue", "Low", False, "Swag supplier offers a discount",
      "No reply needed", 60, "open", "ai"),
+    # Team Byte Me's earlier emails: one in the same thread (same subject), two older conversations
+    # (the contact panel lists them).
+    ("hello@", "Team Byte Me", "bytemeteam@example.com", "URGENT: Devpost won't accept our video",
+     "Hi, which video formats does Devpost take? Ours is 600 MB and the upload keeps stopping at 90%.",
+     "Submission", "Participant", "Medium", True, "Asks which video formats Devpost accepts",
+     "Tell them the size limit and that links work", 27, "waiting", "ai"),
+    ("hello@", "Team Byte Me", "bytemeteam@example.com", "Team name change",
+     "Can we change our team name from Byte Me to Byte Club? Nothing else changes.",
+     "Team", "Participant", "Low", True, "Wants to rename the team to Byte Club",
+     "Confirm the new team name", 120, "done", "ai"),
+    ("hello@", "Team Byte Me", "bytemeteam@example.com", "Can we have 5 members?",
+     "We found a fifth person who wants to join us. Is a team of five allowed?",
+     "Rules & judging", "Participant", "Medium", True, "Asks whether a team may have five members",
+     "Answer with the team size rule", 300, "done", "ai"),
 ]
 
 # The names of what came attached (only the names: MailFlow keeps no file), by subject; "" for the rest.
@@ -127,8 +141,9 @@ async def fake_n8n(request: httpx.Request) -> httpx.Response:
     """Just enough of n8n's data-table API and the Reply webhook for the app, with n8n's slowness."""
     await asyncio.sleep(int(os.environ.get("DEMO_N8N_MS", "0")) / 1000)
     if request.url.path.endswith("/webhook/mailflow/reply"):
-        message_id = json.loads(request.content)["id"]
-        next(r for r in ROWS if r["message_id"] == message_id)["status"] = "waiting"
+        body = json.loads(request.content)
+        if body.get("mode") != "new":  # a new message changes no row
+            next(r for r in ROWS if r["message_id"] == body["id"])["status"] = "waiting"
         return httpx.Response(200, json={"result": "sent"})
     if request.method == "PATCH":
         body = json.loads(request.content)
@@ -141,6 +156,24 @@ async def fake_n8n(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": found[: int(request.url.params.get("limit", "250"))], "nextCursor": None})
 
 
+def seed_team(store: Store) -> None:
+    """What the team already did with the made-up emails: who holds what, a reply we sent in Team
+    Byte Me's thread, two comments with a mention, and an email snoozed until tomorrow."""
+    now = NOW.timestamp()
+    olwethu, thabo = 1, 2
+    store.set_assignee(2, thabo, now - 17 * 60, expected=None)
+    store.add_activity(2, thabo, "took it", now - 17 * 60)
+    store.set_assignee(3, olwethu, now - 5 * 3600, expected=None)
+    store.add_activity(3, olwethu, "took it", now - 5 * 3600)
+    store.add_sent(14, "hello@", "bytemeteam@example.com", "Re: URGENT: Devpost won't accept our video",
+                   "Hi team,\n\nMP4 up to 500 MB works best; a YouTube or Vimeo link is fine too.\n\nGood luck!", olwethu, now - 26 * 3600)
+    store.add_activity(14, olwethu, "sent a reply", now - 26 * 3600)
+    store.add_comment(2, thabo, "@Olwethu Dlamini can we accept links after the deadline? The judges said yes last year.", [olwethu], now - 12 * 60)
+    store.add_comment(2, olwethu, "Yes, if the link is in by 18:30. Reply and say so 👍", [], now - 9 * 60)
+    store.snooze(10, now + 18 * 3600, olwethu, now - 3600)
+    store.add_activity(10, olwethu, "snoozed it until tomorrow", now - 3600)
+
+
 def build_app(port: int):
     """The real app on made-up data, as served on 127.0.0.1:`port` (the browser tests use it too)."""
     web.REPLY_MAILBOXES[:] = ["hello@"]  # the demo's main mailbox gets the reply box, as gmail does for real
@@ -148,6 +181,7 @@ def build_app(port: int):
     store = Store(str(db))
     store.add_user("demo@mailflow.example", "Olwethu Dlamini", auth.hash_password("demo-password-123"), is_admin=True)
     store.add_user("thabo@mailflow.example", "Thabo Nkosi", auth.hash_password("demo-password-123"), is_admin=False)
+    seed_team(store)
     settings = Settings(
         n8n_url="http://demo", n8n_api_key="demo", table_id="demo", reply_url="http://demo/webhook/mailflow/reply",
         reply_secret="demo", db_path=str(db), cookie_secure=False, trusted_proxy="", site_origin=f"http://127.0.0.1:{port}",

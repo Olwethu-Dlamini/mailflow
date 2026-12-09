@@ -106,6 +106,8 @@ def test_add_a_mailbox_with_replies_in_one_go_then_reply_from_another_over_smtp(
     page.wait_for_selector("#settings", state="hidden")
 
     page.goto("/?view=all&id=3")  # Gold sponsorship: contract and invoice, to sponsors@
+    page.wait_for_selector("article[aria-label='The email'] .body:not(.loading)")
+    page.keyboard.press("r")  # the reply box opens in place of the comment bar
     page.wait_for_selector("form.reply textarea")
     page.fill("form.reply textarea", "The contract and invoice are attached.")
     page.click("form.reply button[type=submit]")
@@ -183,7 +185,8 @@ def test_rename_add_and_remove_topics_and_the_email_picker_offers_them(page):
     assert topic_names(page) == shown
     page.keyboard.press("Escape")
     page.locator(".item").first.click()
-    picker = page.locator(".detail select[aria-label='Topic']")
+    page.click(".rail-btn[title=AI]")
+    picker = page.locator(".panel-body select[aria-label='Topic']")
     picker.wait_for(state="attached")
     offered = picker.locator("option").all_text_contents()
     assert "Visa letters" in offered and "Sponsors & partners" in offered and "Withdrawal" not in offered

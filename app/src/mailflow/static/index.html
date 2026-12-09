@@ -15,10 +15,11 @@
 <body class="app">
 <aside class="sidebar" id="sidebar" aria-label="Views and mailboxes">
   <div class="side-top">
-    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg><span class="brand-name">MailFlow</span></span>
-    <button id="collapse" class="icon-btn collapse-btn" type="button" title="Collapse the sidebar  [" aria-label="Collapse the sidebar"></button>
+    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-bg" width="32" height="32" rx="8"/><path class="mark-fg" d="M9 10.5l7 5 7-5M9 19.5h14M9 23.5h9"/></svg><span class="brand-name">Inbox</span></span>
+    <button id="search-btn" class="icon-btn" type="button" title="Search  /" aria-label="Search" aria-controls="search-box"></button>
+    <button id="compose-btn" class="compose-btn" type="button" title="New message  C" aria-label="New message"></button>
   </div>
-  <label class="search">
+  <label class="search" id="search-box" hidden>
     <span class="search-icon" aria-hidden="true"></span>
     <input id="search" type="search" placeholder="Search" aria-label="Search the list" autocomplete="off" spellcheck="false">
     <kbd aria-hidden="true">/</kbd>
@@ -30,11 +31,15 @@
       <button id="guide-tip-close" type="button" class="guide-tip-close" aria-label="Hide this tip" title="Hide this tip">×</button>
     </div>
     <button id="sync" class="sync" type="button" title="Refresh now"></button>
-    <div class="user-row">
+    <div class="foot-row">
       <button id="user-btn" class="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"></button>
+      <span class="spacer"></span>
       <button type="button" class="icon-btn theme-btn" data-theme-toggle></button>
+      <button id="help-btn" type="button" class="icon-btn" title="Keyboard shortcuts  ?" aria-label="Keyboard shortcuts"></button>
+      <button id="settings-btn" type="button" class="icon-btn" title="Settings" aria-label="Settings" hidden></button>
     </div>
     <div id="user-menu" class="menu" role="menu" hidden>
+      <div class="menu-who" id="menu-who"></div>
       <button id="open-settings" type="button" role="menuitem" data-icon="settings" hidden>Settings</button>
       <button id="open-password" type="button" role="menuitem" data-icon="key">Change password</button>
       <button id="open-two-step" type="button" role="menuitem" data-icon="shield">Two-step sign-in</button>
@@ -51,7 +56,23 @@
   <section class="list" id="list" aria-label="Emails"></section>
   <section class="detail" id="detail" aria-label="Open email"></section>
 </main>
+<aside class="app-panel" id="app-panel" aria-labelledby="panel-title" hidden></aside>
+<nav class="rail" id="rail" aria-label="Apps"></nav>
 <section id="settings" class="settings" aria-label="Settings" hidden></section>
+
+<!-- New message (app.js: compose) -->
+<form id="compose" class="compose" aria-labelledby="compose-title" hidden>
+  <div class="compose-head"><span id="compose-title">New message</span><button type="button" class="icon-btn" id="compose-close" aria-label="Close (the draft is kept)" title="Close (the draft is kept)"></button></div>
+  <label class="compose-field">From <select name="mailbox" aria-label="From"></select></label>
+  <label class="compose-field">To <input name="to" type="email" autocomplete="off" spellcheck="false" aria-label="To"></label>
+  <label class="compose-field">Subject <input name="subject" maxlength="300" autocomplete="off" aria-label="Subject"></label>
+  <textarea name="text" placeholder="Write your message…" aria-label="Message"></textarea>
+  <div class="compose-foot">
+    <p class="error" role="alert" hidden></p>
+    <span class="hint">Kept as a draft in this browser until it is sent.</span>
+    <button type="submit" class="btn primary">Send <kbd>Ctrl ↵</kbd></button>
+  </div>
+</form>
 
 <p id="toast" class="toast" role="status" hidden></p>
 
@@ -60,22 +81,23 @@
   <div class="keys">
     <section>
       <h3>Move</h3>
-      <p><span><kbd>J</kbd> <kbd>↓</kbd></span> Next email</p>
-      <p><span><kbd>K</kbd> <kbd>↑</kbd></span> Previous email</p>
       <p><span><kbd>Esc</kbd></span> Close the email</p>
-      <p><span><kbd>1</kbd>–<kbd>6</kbd></span> Needs reply, Mine, High priority, Waiting, Done, Everything</p>
+      <p><span><kbd>1</kbd>–<kbd>5</kbd></span> Open, Later, Done, High priority, Needs reply</p>
       <p><span><kbd>/</kbd></span> Search</p>
+      <p><span><kbd>C</kbd></span> New message</p>
       <p><span><kbd>[</kbd></span> Collapse or expand the sidebar</p>
     </section>
     <section>
       <h3>Act on the open email</h3>
       <p><span><kbd>E</kbd></span> Done</p>
+      <p><span><kbd>H</kbd></span> Later: snooze it until a time</p>
       <p><span><kbd>W</kbd></span> Replied, waiting on the customer</p>
       <p><span><kbd>U</kbd></span> Reopen</p>
       <p><span><kbd>Z</kbd></span> Undo the last change</p>
       <p><span><kbd>A</kbd></span> Take it, or let it go if it is yours</p>
       <p><span><kbd>R</kbd></span> Write a reply</p>
-      <p><span><kbd>Ctrl</kbd> <kbd>↵</kbd></span> Send the reply</p>
+      <p><span><kbd>M</kbd></span> Write a comment for the team</p>
+      <p><span><kbd>Ctrl</kbd> <kbd>↵</kbd></span> Send the reply or comment</p>
     </section>
   </div>
   <div class="row-buttons"><button type="button" class="btn" data-close>Close</button></div>
@@ -86,10 +108,11 @@
   <ol class="guide-steps">
     <li><b>Collect.</b> About every minute, each connected mailbox is checked and new emails land here.</li>
     <li><b>Sort.</b> Each email gets a topic, who sent it, an urgency (High, Medium or Low), whether it needs a reply, a summary and the next step, by the labels an admin sets in Settings → Labels.</li>
-    <li><b>Work the queue.</b> Switch views with <kbd>1</kbd>–<kbd>6</kbd>, move with <kbd>J</kbd> <kbd>K</kbd>, and take an email with <kbd>A</kbd> so nobody else answers it.</li>
-    <li><b>Reply and close.</b> Reply in the same conversation, then <kbd>W</kbd> for waiting on the customer or <kbd>E</kbd> for done. <kbd>Z</kbd> undoes.</li>
+    <li><b>Work the queue.</b> Open holds what is still to do, Later what is snoozed or waiting on the customer, Done the rest. Switch with <kbd>1</kbd>–<kbd>5</kbd>, move with <kbd>J</kbd> <kbd>K</kbd>, and take an email with <kbd>A</kbd> so nobody else answers it.</li>
+    <li><b>Talk it over.</b> Comments under an email are for the team only; type <kbd>@</kbd> to bring someone in. They find it under Mentioned.</li>
+    <li><b>Reply and close.</b> Reply in the same conversation, then <kbd>W</kbd> for waiting on the customer, <kbd>H</kbd> to look at it again later, or <kbd>E</kbd> for done. <kbd>Z</kbd> undoes.</li>
   </ol>
-  <p class="guide-tipline"><b>Tip:</b> if the topic, urgency or needs-reply is wrong, change it on the email; it moves at once. Late emails turn red. Press <kbd>?</kbd> for every key.</p>
+  <p class="guide-tipline"><b>Tip:</b> if the topic, urgency or needs-reply is wrong, change it in the AI panel on the right; it moves at once. Late emails turn red. Press <kbd>?</kbd> for every key.</p>
   <div class="row-buttons"><button type="button" class="btn" data-close>Close</button></div>
 </dialog>
 
