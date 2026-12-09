@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-09
+
 - **The page looks and works like Front.** The sidebar sits on a grey frame with **Open**,
   **Mentioned**, **Later**, **Done**, **Drafts** and More → Everything, then Pinned (High priority and
   the topics you pin), Views (Needs reply, Unassigned), the shared mailboxes, and each teammate with
