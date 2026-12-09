@@ -41,6 +41,7 @@ CACHE_SECONDS = 15
 STALE_SECONDS = 6 * 3600
 STATUSES = ("open", "waiting", "done")
 REPLY_RESULTS = ("sent", "cannot", "not_found")
+NEW_RESULTS = ("sent", "cannot")
 
 
 class EngineDown(Exception):
@@ -237,29 +238,35 @@ class Engine:
         await self._call("PATCH", f"{self._rows_url}/update", json=payload, headers=self._headers)
         self._changed(row_id, data)
 
-    async def send_reply(self, row_id: int, message_id: str, text: str, path: str = "") -> str:
-        """Ask MailFlow · Reply to answer the email in Gmail, or, with `path`, the reply workflow of a
-        mailbox connected by signing in (its webhook path, integrations.reply_path; same secret).
-        Returns 'sent', 'cannot' or 'not_found'."""
+    async def _reply_webhook(self, path: str, body: dict) -> str | None:
+        """Post to MailFlow · Reply, or, with `path`, the reply workflow of a mailbox connected by signing
+        in (its webhook path, integrations.reply_path; same secret). Its answer's result, if any."""
         url = self._settings.reply_url
         if path:  # next to MailFlow · Reply's webhook, so a changed N8N_REPLY_URL host or prefix holds for these too
             url = url.removesuffix("mailflow/reply") + path if url.endswith("/mailflow/reply") else f"{self._settings.n8n_url}/webhook/{path}"
-        response = await self._call(
-            "POST",
-            url,
-            json={"id": message_id, "text": text},
-            headers={"X-MailFlow-Secret": self._settings.reply_secret},
-        )
+        response = await self._call("POST", url, json=body, headers={"X-MailFlow-Secret": self._settings.reply_secret})
         try:
-            result = response.json().get("result")
+            return response.json().get("result")
         except (ValueError, AttributeError):
-            result = None
+            return None
+
+    async def send_reply(self, row_id: int, message_id: str, text: str, path: str = "") -> str:
+        """Ask MailFlow · Reply (or, with `path`, a signed-in mailbox's reply workflow) to answer the email
+        in its mailbox. Returns 'sent', 'cannot' or 'not_found'."""
+        result = await self._reply_webhook(path, {"id": message_id, "text": text})
         if result not in REPLY_RESULTS:
             raise EngineDown("the Reply workflow answered something unexpected")
         if result == "sent":  # MailFlow · Reply sets the row to waiting; also when it is not in memory yet
             self._changed(row_id, {"status": "waiting"})
         return result
 
+    async def send_new(self, path: str, to: str, subject: str, text: str) -> str:
+        """Ask the same reply workflow as send_reply to send a new message (mode "new"; a post without
+        it is a reply). Returns 'sent' or 'cannot': there is no email to be not found."""
+        result = await self._reply_webhook(path, {"mode": "new", "to": to, "subject": subject, "text": text})
+        if result not in NEW_RESULTS:
+            raise EngineDown("the Reply workflow answered something unexpected")
+        return result
 
 def _log_failure(task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception() is not None:

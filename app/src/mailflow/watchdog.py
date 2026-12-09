@@ -24,6 +24,8 @@ Once after the app starts, a round also brings an older install's Process email 
 (_update_process_email): the emails table gets its attachments column, then Process email passes the
 names on and checks once more right before saving that the email is not saved already (n8n can hand one
 email over twice). Hand-made collectors are not touched: they send no names, and the column stays empty for them.
+Likewise the reply workflows (MailFlow · Reply and each signed-in mailbox's) learn to send a new message
+(_update_replies).
 """
 
 import asyncio
@@ -107,6 +109,8 @@ class Watchdog:
         self._errors_set_up = False  # MailFlow · Errors was looked at once since the app started
         self._process_updated = False  # the emails table and Process email are up to date (_update_process_email)
         self._process_warned = False  # why it cannot be (yet) was logged once
+        self._replies_updated = False  # the reply workflows send new messages too (_update_replies)
+        self._replies_warned = False
         # Collectors that stopped again, or that n8n would not restart, and wait for their next
         # restart: workflow id → why. The status check says "Not collecting" for these.
         self.stopped: dict[str, str] = {}
@@ -149,6 +153,8 @@ class Watchdog:
                 self._process_updated = await self._update_process_email(workflows)
             except IntegrationError as error:  # n8n failed reading or saving Process email; the next round tries again
                 self._warn_once("watchdog: %s cannot be brought up to date yet: %s", ig.PROCESS_NAME, error)
+        if not self._replies_updated:
+            self._replies_updated = await self._update_replies(workflows)
         process = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
         made = {saved["workflow_id"]: label for label, saved in self._store.mailboxes().items() if saved.get("workflow_id")}
         newest = await self._newest_emails() if failures else {}
@@ -274,6 +280,33 @@ class Watchdog:
             await self._n8n.update_workflow(changed)
             log.info("watchdog: %s changed (the copy before is kept)", ig.PROCESS_NAME)
         return column
+
+    async def _update_replies(self, workflows: list[dict]) -> bool:
+        """MailFlow · Reply and each signed-in mailbox's reply workflow, made before new messages, get the
+        branch that sends one (ig.with_new_messages; saved first). One n8n refuses is logged and the others
+        go on; True once each was looked at, else a later round tries again. One the app does not know how
+        to change (MailFlow · Reply changed by hand) is said once and left as it is."""
+        ids = {saved["reply_workflow_id"] for saved in self._store.mailboxes().values() if saved.get("reply_workflow_id")}
+        ids |= {w["id"] for w in workflows if w.get("name") == ig.REPLY_NAME}
+        done = True
+        for listed in (w for w in workflows if w["id"] in ids):
+            try:
+                workflow = await self._n8n.workflow(listed["id"])
+                changed = ig.with_new_messages(workflow)
+                if changed is not None:
+                    body = json.dumps(workflow)
+                    # A round after n8n refused the change saves no second copy of the same workflow.
+                    if next(iter(self._store.backups(workflow["id"])), {}).get("body") != body:
+                        self._store.backup_workflow(workflow["id"], body, None, self._clock())
+                    await self._n8n.update_workflow(changed)
+                    log.info("watchdog: %s sends new messages too now (the copy before is kept)", listed.get("name"))
+                elif not any(node.get("name") == ig.NEW_MESSAGE for node in workflow.get("nodes", [])) and not self._replies_warned:
+                    log.warning("watchdog: %s is not a reply workflow the app knows how to change; it cannot send new messages", listed.get("name"))
+                    self._replies_warned = True
+            except IntegrationError as error:  # the others still go ahead; the next round tries this one again
+                log.warning("watchdog: %s cannot send new messages yet: %s", listed.get("name"), error)
+                done = False
+        return done
 
     def _warn_once(self, message: str, *args: object) -> None:
         if not self._process_warned:
