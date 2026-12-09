@@ -2,7 +2,10 @@
 deck/demo_server.py: made-up emails, stand-in n8n, so no real mail is ever on screen.
 
 Run through make.sh, or from the app folder so Playwright and the app are importable:
-  cd app && uv run --group dev python ../deck/video/record.py tour|teaser|board
+  cd app && uv run --group dev python ../deck/video/record.py tour|teaser|board [--dry]
+
+--dry drives every scene against the page without recording or waiting for the narration (a check
+that every selector still finds its element).
 
 Writes frames-<video>/ (CDP screencast JPEGs, 1920x1080) and timeline-<video>.json (frame times and
 when each scene's narration starts), which build.py turns into the MP4.
@@ -154,7 +157,25 @@ def scenes_for(page, rec):
 
     async def open_email(subject):
         await rec.click(L("#list .item", has_text=subject))
-        await page.wait_for_selector(".message .body:not(.loading)")
+        await page.wait_for_selector("article[aria-label='The email'] .body:not(.loading)")
+
+    async def panel(name):
+        """Open the right-hand app panel `name` (AI, Activity, ...) unless it is open already."""
+        button = L(f".rail-btn[title={name}]")
+        if await button.get_attribute("aria-pressed") != "true":
+            await rec.click(button)
+        await L(".panel-body").wait_for()
+
+    async def relabel(priority):
+        await panel("AI")
+        select = L(".panel-body select[aria-label=Priority]")
+        await rec.point(select, pause=0.6)
+        await select.select_option(priority)
+        await page.wait_for_function("() => document.querySelector('.head-ai')?.title.includes('corrected by a person')")
+
+    async def start_reply():
+        await rec.click(L("article[aria-label='The email'] button[aria-label=Reply]"))  # the reply box replaces the comment bar
+        return L("textarea[aria-label=Reply]")
 
     async def to_settings(section):
         if await L("#settings").is_hidden():
@@ -224,48 +245,46 @@ def scenes_for(page, rec):
 
     async def queue():
         await rec.point(L("#list .item").first, pause=1.2)
-        await rec.point(L(".nav-item[title='Needs reply']"), pause=0.7)
-        await rec.point(L(".nav-item[title='Mine']"), pause=0.5)
-        await rec.point(L(".nav-item[title='High priority']"), pause=0.6)
-        await rec.point(L(".nav-item[title='Waiting on customer']"), pause=0.5)
+        await rec.point(L(".nav-item[title='Open']"), pause=0.7)
+        await rec.point(L(".nav-item[title='Later']"), pause=0.5)
         await rec.point(L(".nav-item[title='Done']"), pause=0.4)
-        await rec.point(L(".nav-item[title='Everything']"), pause=0.6)
+        await rec.point(L(".nav-item[title='High priority']"), pause=0.6)
+        await rec.point(L(".nav-item[title='Needs reply']"), pause=0.5)
+        await rec.point(L(".nav-item[title='More']"), pause=0.6)  # Everything sits under More
         await rec.point(L(".nav-item[title='hello@']"), pause=0.5)
 
     async def urgency():
-        await rec.point(L("#list .item .prio.High").first, pause=2.6)
-        await rec.point(L("#list .item .prio.Medium").first, pause=1.6)
+        await rec.point(L("#list .item .tag.High").first, pause=2.6)
+        await rec.point(L("#list .item:not(:has(.tag.High))").first, pause=1.6)  # rows tag High only
         await rec.point(L("#list .item .age.late").first, pause=1.0)
 
     async def open_():
         await open_email("Report about a participant")
         await wait(1.0)
-        await rec.point(L(".ai .summary"), pause=1.4)
-        await rec.point(L(".detail-tags"), pause=1.4)
-        await rec.point(L(".ai .next-step"), pause=1.2)
-        await rec.point(L(".message .body"), pause=1.0)
+        await rec.point(L(".head-ai"), pause=1.4)
+        await rec.point(L(".head-meta .tags"), pause=1.4)
+        await rec.point(L(".head-ai .next"), pause=1.2)
+        await rec.point(L("article[aria-label='The email'] .body"), pause=1.0)
 
     async def correct():
         await open_email("Can we use code we wrote before?")
-        select = L(".detail-tags select[aria-label=Priority]")
-        await rec.point(select, pause=0.8)
-        await select.select_option("Low")
-        await page.wait_for_function("() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')")
+        await relabel("Low")
         await wait(0.8)
-        await rec.point(L(".ai-label"))
+        await rec.point(L(".head-ai"))
 
     async def take():
         await open_email("Can I still register?")
         await rec.point(L("select[aria-label='Who has it']"), pause=0.6)
         await page.keyboard.press("a")
-        await page.wait_for_selector("#activity li")
+        await page.wait_for_selector("#list .item.selected .holder")
         await wait(0.8)
         await rec.point(L("#list .item.selected .holder"), pause=1.0)
-        await rec.point(L(".nav-item[title='Mine']"), pause=0.8)
+        await rec.point(L(".pill-btn:has-text('Mine')"), pause=0.8)
+        await panel("Activity")
         await rec.point(L("#activity li").first)
 
     async def reply():
-        await rec.type(L("form.reply textarea"), "Hi Ayanda, there are a few places left on the waiting list. I've added you; we'll confirm by Thursday.", 18)
+        await rec.type(await start_reply(), "Hi Ayanda, there are a few places left on the waiting list. I've added you; we'll confirm by Thursday.", 18)
         await wait(0.4)
         await page.keyboard.press("Control+Enter")
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
@@ -280,14 +299,15 @@ def scenes_for(page, rec):
         await rec.point(L("#list .item.selected .holder"), pause=0.6)
 
     async def views():
-        await page.keyboard.press("4")
-        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Waiting')")
+        await page.keyboard.press("2")
+        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Later')")
         await rec.point(L("#list .item").first, pause=2.2)
-        await page.keyboard.press("5")
+        await page.keyboard.press("3")
         await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Done')")
         await open_email("I'd like to volunteer")
-        await rec.point(page.get_by_role("button", name="Reopen"), pause=1.6)
-        await page.keyboard.press("6")
+        await rec.point(L(".head-btn[title^=Status]"), pause=1.6)  # Open puts it back in the queue
+        await rec.click(L(".nav-item[title='More']"))
+        await rec.click(L(".nav-item[title='Everything']"))
         await page.wait_for_function("() => document.querySelector('.list-title')?.textContent === 'Everything'")
         await wait(1.2)
         await page.keyboard.press("1")
@@ -306,6 +326,7 @@ def scenes_for(page, rec):
 
     async def filter_():
         search = L("#search")
+        await rec.click(L("#search-btn"))  # the box stays hidden until opened
         await rec.type(search, "visa", 90)
         await wait(1.8)
         await search.fill("")
@@ -403,13 +424,13 @@ def scenes_for(page, rec):
 
     async def t_queue():
         await open_email("Report about a participant")
-        await rec.point(L(".ai .summary"), pause=0.6)
+        await rec.point(L(".head-ai"), pause=0.6)
 
     async def t_take():
         await open_email("Can I still register?")
         await page.keyboard.press("a")
-        await page.wait_for_selector("#activity li")
-        await rec.type(L("form.reply textarea"), "Hi Ayanda, you're on the waiting list.", 16)
+        await page.wait_for_selector("#list .item.selected .holder")
+        await rec.type(await start_reply(), "Hi Ayanda, you're on the waiting list.", 16)
         await page.keyboard.press("Control+Enter")
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
 
@@ -437,7 +458,7 @@ def scenes_for(page, rec):
     async def b_intro():
         await wait(1.0)
         await rec.point(L("#list .item").first, pause=1.6)
-        await rec.point(L("#list .item .prio.High").first, pause=1.6)
+        await rec.point(L("#list .item .tag.High").first, pause=1.6)
         for box in ("hello@", "sponsors@", "press@"):
             await rec.point(L(f".nav-item[title='{box}']"), pause=0.8)
 
@@ -460,31 +481,30 @@ def scenes_for(page, rec):
     async def b_queue():
         await page.goto("/")
         await page.wait_for_selector("#list .item")
-        await rec.point(L("#list .item .prio.High").first, pause=1.4)
+        await rec.point(L("#list .item .tag.High").first, pause=1.4)
         await rec.point(L("#list .item").nth(3), pause=0.8)
-        for view in ("Needs reply", "Mine", "Waiting on customer", "Done"):
+        await rec.point(L(".nav-item[title='Needs reply']"), pause=0.6)
+        await rec.point(L(".pill-btn:has-text('Mine')"), pause=0.6)
+        for view in ("Later", "Done"):
             await rec.point(L(f".nav-item[title='{view}']"), pause=0.6)
 
     async def b_open():
         await open_email("Visa invitation letter")
         await wait(0.3)
-        await rec.point(L(".ai .summary"), pause=0.8)
-        await rec.point(L(".detail-tags"), pause=0.7)
-        await rec.point(L(".ai .next-step"), pause=0.5)
+        await rec.point(L(".head-ai"), pause=0.8)
+        await rec.point(L(".head-meta .tags"), pause=0.7)
+        await rec.point(L(".head-ai .next"), pause=0.5)
         await rec.point(L(".attachments"), pause=1.2)
-        select = L(".detail-tags select[aria-label=Priority]")
-        await rec.point(select, pause=0.4)
-        await select.select_option("High")
-        await page.wait_for_function("() => document.querySelector('.ai-label')?.textContent.includes('corrected by a person')")
-        await rec.point(L(".ai-label"))
+        await relabel("High")
+        await rec.point(L(".head-ai"))
 
     async def b_take():
         await open_email("Can I still register?")
         await rec.point(L("select[aria-label='Who has it']"), pause=0.5)
         await page.keyboard.press("a")
-        await page.wait_for_selector("#activity li")
+        await page.wait_for_selector("#list .item.selected .holder")
         await rec.point(L("#list .item.selected .holder"), pause=0.8)
-        await rec.type(L("form.reply textarea"), "Hi Ayanda, there are a few places left on the waiting list. I've added you.", 16)
+        await rec.type(await start_reply(), "Hi Ayanda, there are a few places left on the waiting list. I've added you.", 16)
         await page.keyboard.press("Control+Enter")
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
 
@@ -548,7 +568,7 @@ async def scene(rec, name, length, actions):
         print(f"scene {name}: actions overran the narration by {-left:.1f}s")
 
 
-async def main(video: str):
+async def main(video: str, dry: bool = False):
     plan = VIDEOS[video]
     site = serve()
     async with async_playwright() as p:
@@ -579,20 +599,29 @@ async def main(video: str):
         await asyncio.sleep(0.5)
 
         cdp = await context.new_cdp_session(page)
-        rec = Recorder(page, cdp, HERE / f"frames-{video}")
-        await rec.start()
+        rec = Recorder(page, cdp, HERE / ("dry-frames" if dry else f"frames-{video}"))
+        if not dry:
+            await rec.start()
         await rec.move(VIEW["width"] / 2, VIEW["height"] / 2, steps=1)
         await asyncio.sleep(0.6)
         steps = scenes_for(page, rec)
         for name, _chapter, _text in plan:
             try:
-                await scene(rec, name, duration(name), steps[name])
+                started = time.time()
+                await scene(rec, name, 0 if dry else duration(name), steps[name])
+                if dry:
+                    print(f"scene {name}: ok, {time.time() - started:.1f}s")
             except Exception:
                 await page.screenshot(path=str(HERE / "fail.png"))
                 print(f"scene {name} failed; screenshot in fail.png")
                 raise
         await asyncio.sleep(0.5)
         end = time.time()
+        if dry:
+            await browser.close()
+            shutil.rmtree(rec.out)
+            print(f"{video}: every scene ran; page errors: {errors or 'none'}")
+            return
         await rec.stop()
         await asyncio.sleep(0.3)
         await browser.close()
@@ -601,4 +630,6 @@ async def main(video: str):
     print(f"{video}: {len(rec.frames)} frames, {end - rec.frames[0][0]:.1f}s; page errors: {errors or 'none'}")
 
 
-asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "tour"))
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    asyncio.run(main(next((a for a in args if not a.startswith("--")), "tour"), dry="--dry" in args))
