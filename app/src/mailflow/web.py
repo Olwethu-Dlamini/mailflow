@@ -11,6 +11,7 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -46,6 +47,10 @@ GOOGLE_COOKIE = "mf_oauth"  # the state of a Google sign-in in progress, for thi
 MAILBOX_COOKIE = "mf_mailbox"  # the state of a mailbox being connected by signing in, for this browser only
 REPLY_MAILBOXES = ["gmail"]  # MailFlow · Reply sends through the Gmail node only
 MAX_REPLY = 20_000
+MAX_SUBJECT = 300  # a new message's subject
+MAX_COMMENT = 5_000
+MAX_SNOOZE = 366 * 24 * 3600  # seconds ahead a snooze may end
+PREVIEW = 160  # characters of an email's text shown for it in a conversation, when it has no summary
 MAX_BODY = 64 * 1024  # bytes; a reply is at most MAX_REPLY characters
 YEAR = "public, max-age=31536000, immutable"
 CSP = (
@@ -148,6 +153,22 @@ class Labels(BaseModel):
     needs_reply: StrictBool | None = None
 
 
+class Snooze(BaseModel):
+    until: float | None  # when it comes back (epoch seconds); None: now
+
+
+class NewComment(BaseModel):
+    text: str
+    mentions: list[int] = []  # user ids
+
+
+class NewMessage(BaseModel):
+    mailbox: str
+    to: str
+    subject: str
+    text: str
+
+
 STATUS_DONE_TEXT = {"open": "reopened it", "waiting": "marked it Waiting on customer", "done": "marked it Done"}
 # An n8n row id as it may appear in a path: what SQLite can store, so no request can make it fail.
 RowId = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
@@ -176,6 +197,12 @@ def _user_json(user: User) -> dict:
 
 
 ACCOUNT_MAIL = "account_mail_from"  # app_settings: the mailbox whose SMTP sends password reset links
+
+
+def _reply_subject(subject) -> str:
+    """The subject a reply goes out with, as mailer.reply_message writes it."""
+    subject = " ".join(str(subject or "").split()) or "(no subject)"
+    return subject if subject.lower().startswith("re:") else f"Re: {subject}"
 
 
 def _reset_message(smtp: Smtp, user: User, link: str) -> EmailMessage:
@@ -413,11 +440,16 @@ def create_app(
             "twoStepRequired": auth.needs_two_step(user, settings.require_2fa),
         }
         if engine.ready:
-            boot["inbox"] = await _inbox_json(q.get("view", "reply"), q.get("mailbox", ""), q.get("topic", ""), q.get("sender", ""), user)
             wanted = q.get("id", "")
             row = engine.cached_row(int(wanted), body=True) if wanted.isascii() and wanted.isdigit() and len(wanted) <= 18 else None
             if row is not None and _shows(visible(user), row):
+                _opened(row["id"], user)  # first, so the list shows it as opened too
                 boot["email"] = _email_json(row)
+            filters = (q.get("mailbox", ""), q.get("topic", ""), q.get("sender", ""), user)
+            try:
+                boot["inbox"] = await _inbox_json(q.get("view", "open"), q.get("pill", "all"), None, *filters)
+            except ApiError:  # an old or mistyped link: the list it starts on
+                boot["inbox"] = await _inbox_json("open", "all", None, *filters)
         # As data, not script (the CSP runs none inline); "<" escaped so no text can close the tag.
         data = json.dumps(boot).replace("<", "\\u003c")
         return HTMLResponse(pages["index.html"].replace("</body>", f'<script type="application/json" id="boot">{data}</script>\n</body>'))
@@ -753,19 +785,31 @@ def create_app(
         return summaries[key]
 
     async def _inbox_json(
-        view: str, mailbox: str, topic: str, sender: str, user: User, q: str = "", after: str = "", limit: int = queue.PAGE,
+        view: str, pill: str, who: int | None, mailbox: str, topic: str, sender: str, user: User,
+        q: str = "", after: str = "", limit: int = queue.PAGE,
     ) -> dict:
+        try:
+            view, pill = queue.choose(view, pill)
+        except ValueError as error:
+            raise ApiError(400, str(error)) from None
         all_rows = await engine.recent_rows()
         seen = visible(user)
         labels = sorting.current(store.sorting_json())
         rows, summary = _summarized(all_rows, seen, labels)
-        assigned = store.assignments()
+        # Counted on every request, not kept with the summary: they change with who asks, who holds
+        # what and comments, and snoozes run out by themselves.
+        assigned, snoozes, mentioned = store.assignments(), store.snoozes(), store.unseen_mentions(user.id)
+        now = clock()
         try:
-            page = queue.page(rows, view, mailbox, topic, sender, datetime.now(UTC), assigned, user.id, q, after, limit)
+            page = queue.page(
+                rows, view, mailbox, topic, sender, datetime.fromtimestamp(now, UTC), assigned, user.id, q, after, limit,
+                pill=pill, who=who, snoozes=snoozes, comments=store.comment_counts(), mentioned=mentioned,
+            )
         except ValueError:
             raise ApiError(400, "That list position is not one: load the list again.") from None
-        result = {**summary.json(assigned, user.id), **page}
-        result["reply_mailboxes"] = _reply_labels(seen)
+        result = {**summary.json(now, assigned, user.id, snoozes, mentioned), **page}
+        # A new message goes out the way a reply does, so the same mailboxes can send one.
+        result["reply_mailboxes"] = result["send_mailboxes"] = _reply_labels(seen)
         # An older list served while a fresh one is read: the page asks again in a moment.
         result["stale"] = engine.stale
         # Who can hold an email (names for the avatars in the list, and for an admin's choice; an
@@ -791,14 +835,25 @@ def create_app(
     def _note(row_id: int, user: User, text: str) -> None:
         store.add_activity(row_id, user.id, text, clock())
 
+    def _who_sees(row: dict) -> list[int]:
+        """The active people who can open this email: the only ones a comment may mention."""
+        return [u.id for u in store.list_users() if u.active and _shows(visible(u), row)]
+
+    def _opened(row_id: int, user: User) -> None:
+        """Someone opened the email: a snooze whose time came is over, and their mentions on it are seen."""
+        now = clock()
+        store.unsnooze(row_id, woken_by=now)
+        store.see_mentions(row_id, user.id, now)
+
     @app.get("/api/inbox")
     async def inbox(
-        view: str = "reply", mailbox: str = "", topic: str = "", sender: str = "", q: str = "", after: str = "",
+        view: str = "open", pill: str = "all", who: int | None = None, mailbox: str = "", topic: str = "", sender: str = "",
+        q: str = "", after: str = "",
         limit: Annotated[int, Query(ge=1, le=queue.MAX_PAGE)] = queue.PAGE,
         user: User = Depends(current_user),
     ):
         # Encoded straight to JSON: FastAPI's own encoder walks every value again and costs more than building the list.
-        return JSONResponse(await _inbox_json(view, mailbox, topic, sender, user, q[:200], after, limit))
+        return JSONResponse(await _inbox_json(view, pill, who, mailbox, topic, sender, user, q[:200], after, limit))
 
     async def _row(row_id: int, user: User, body: bool = False) -> dict:
         """The email, if this person may see it (with `body`, its text too); one outside their
@@ -810,7 +865,14 @@ def create_app(
 
     @app.get("/api/emails/{row_id}")
     async def email(row_id: RowId, user: User = Depends(current_user)):
+        # Read only: the page also fetches emails ahead (hover, the next one), which is not opening them.
         return _email_json(await _row(row_id, user, body=True))
+
+    @app.post("/api/emails/{row_id}/opened")
+    async def opened(row_id: RowId, user: User = Depends(current_user)):
+        await _row(row_id, user)
+        _opened(row_id, user)
+        return {"opened": True}
 
     @app.post("/api/emails/{row_id}/status")
     async def set_status(row_id: RowId, body: StatusChange, user: User = Depends(current_user)):
@@ -818,6 +880,8 @@ def create_app(
             raise ApiError(400, "Unknown status.")
         await _row(row_id, user)
         await engine.set_status(row_id, body.to)
+        if body.to == "done":  # nothing left to come back for
+            store.unsnooze(row_id)
         _note(row_id, user, STATUS_DONE_TEXT[body.to])
         log.info("%s set email %d to %s", user.email, row_id, body.to)
         return {"status": body.to}
@@ -838,6 +902,8 @@ def create_app(
             await _reply_in_n8n(row, text, "", "Gmail")
         else:
             raise ApiError(400, "Replies from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
+        store.add_sent(row_id, mailbox, (row.get("from_address") or "").strip(), _reply_subject(row.get("subject")), text, user.id, clock())
+        store.unsnooze(row_id)  # answered: it waits on the customer now, not on a time
         _note(row_id, user, "sent a reply")
         log.info("%s replied to email %d", user.email, row_id)
         return {"result": "sent"}
@@ -853,21 +919,132 @@ def create_app(
         if result == "cannot":
             raise ApiError(400, "Not sent: n8n refused this reply.")
 
-    async def _reply_over_smtp(row: dict, saved: dict, text: str) -> None:
+    async def _send_over_smtp(saved: dict, message_for: Callable[[Smtp], EmailMessage], to_address: str) -> None:
+        """Send the message made for the mailbox's SMTP set-up (`saved`); ApiError when it did not go."""
         smtp = Smtp(**json.loads(saved["smtp"]))
-        to_address = (row.get("from_address") or "").strip()
         try:
-            message = mailer.reply_message(
-                smtp, row.get("from_name") or "", to_address, row.get("subject") or "", row.get("message_id") or "", text
-            )
+            message = message_for(smtp)
             password = vault.open(saved["smtp_secret"])
             await asyncio.to_thread(mailer.send, smtp, password, message, to_address)
         except (MailError, VaultLocked) as error:
             raise ApiError(400, f"Not sent: {error}") from None
+
+    async def _reply_over_smtp(row: dict, saved: dict, text: str) -> None:
+        to_address = (row.get("from_address") or "").strip()
+        await _send_over_smtp(saved, lambda smtp: mailer.reply_message(
+            smtp, row.get("from_name") or "", to_address, row.get("subject") or "", row.get("message_id") or "", text,
+        ), to_address)
         try:  # sent: from here on a failure must not read as "not sent", or a retry sends it twice
             await engine.set_status(row["id"], "waiting")
         except EngineDown as error:
             log.warning("reply to email %d sent, but its status stayed: %s", row["id"], error)
+
+    # snoozes, comments, the conversation and the sender
+
+    @app.post("/api/emails/{row_id}/snooze")
+    async def snooze(row_id: RowId, body: Snooze, user: User = Depends(current_user)):
+        await _row(row_id, user)
+        if body.until is None:
+            if store.unsnooze(row_id):
+                _note(row_id, user, "woke it")
+            return {"snoozed_until": None}
+        now = clock()
+        if not now < body.until < now + MAX_SNOOZE:  # also refuses NaN
+            raise ApiError(400, "Pick a time in the coming year.")
+        store.snooze(row_id, body.until, user.id, now)
+        _note(row_id, user, f"snoozed it until {datetime.fromtimestamp(body.until, UTC):%Y-%m-%dT%H:%MZ}")
+        return {"snoozed_until": body.until}
+
+    @app.get("/api/emails/{row_id}/comments")
+    async def comments(row_id: RowId, user: User = Depends(current_user)):
+        await _row(row_id, user)
+        return store.comments([row_id])
+
+    @app.post("/api/emails/{row_id}/comments")
+    async def add_comment(row_id: RowId, body: NewComment, user: User = Depends(current_user)):
+        text = body.text.strip()
+        if not text or len(text) > MAX_COMMENT:
+            raise ApiError(400, "Write a comment first (at most 5,000 characters).")
+        row = await _row(row_id, user)
+        # Only people who can open the email are told about it; never the writer.
+        wanted = set(body.mentions) - {user.id}
+        mentions = [uid for uid in _who_sees(row) if uid in wanted]
+        return store.comment(store.add_comment(row_id, user.id, text, mentions, clock()))
+
+    @app.delete("/api/comments/{comment_id}")
+    def delete_comment(comment_id: RowId, user: User = Depends(current_user)):
+        comment = store.comment(comment_id)
+        if comment is None:
+            raise ApiError(404, "This comment was not found.")
+        if comment["user_id"] != user.id and not user.is_admin:
+            raise ApiError(403, "Only the writer or an admin can delete a comment.")
+        store.delete_comment(comment_id)
+        return {"deleted": True}
+
+    def _thread_email(row: dict, current: bool) -> dict:
+        cached = engine.cached_row(row["id"], body=True)  # the text only when it is in memory already
+        preview = row.get("summary") or " ".join(str((cached or {}).get("body") or "").split())[:PREVIEW]
+        return {
+            "kind": "email", "id": row["id"], "from_name": row.get("from_name"), "from_address": row.get("from_address"),
+            "subject": row.get("subject"), "preview": preview, "at": queue.received(row), "current": current,
+        }
+
+    @app.get("/api/emails/{row_id}/thread")
+    async def thread(row_id: RowId, user: User = Depends(current_user)):
+        """The conversation the email belongs to (same sender and subject, in the mailboxes this person
+        sees), with what the team sent, wrote and did on it, oldest first."""
+        row = await _row(row_id, user)
+        seen, key = visible(user), queue.thread_key(row)
+        emails = {row_id: row}
+        if key[0]:  # without a sender address no other email can be told to belong to it
+            for r in await engine.recent_rows():
+                if _shows(seen, r) and queue.thread_key(r) == key:
+                    emails.setdefault(r["id"], r)
+        ids = list(emails)
+        items = [_thread_email(r, r["id"] == row_id) for r in emails.values()]
+        items += [{"kind": "sent", **s} for s in store.sent(ids)]
+        items += [{"kind": "comment", **c} for c in store.comments(ids)]
+        items += [{"kind": "event", **e} for e in store.events(ids)]
+        items.sort(key=lambda item: item["at"])
+        # Who can be @mentioned on it: no more than a mention would tell (staff are not told who sees what).
+        return {"items": items, "people": _who_sees(row)}
+
+    @app.get("/api/emails/{row_id}/contact")
+    async def contact_card(row_id: RowId, user: User = Depends(current_user)):
+        row = await _row(row_id, user)
+        seen = visible(user)
+        rows = [r for r in await engine.recent_rows() if _shows(seen, r)]
+        return queue.contact(rows, row, store.assignments())
+
+    # new messages
+
+    @app.post("/api/messages")
+    async def new_message(body: NewMessage, user: User = Depends(current_user)):
+        to, subject, text = body.to.strip(), " ".join(body.subject.split()), body.text.strip()
+        if not mailer.ADDRESS.fullmatch(to):
+            raise ApiError(400, "Write one email address.")
+        if not subject or len(subject) > MAX_SUBJECT:
+            raise ApiError(400, "Write a subject (at most 300 characters).")
+        if not text or len(text) > MAX_REPLY:
+            raise ApiError(400, "Write a message first (at most 20,000 characters).")
+        label = body.mailbox
+        if not _shows(visible(user), {"mailbox": label}):
+            raise ApiError(404, "This mailbox was not found.")
+        saved = store.mailbox(label) or {}
+        result = "sent"
+        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox
+            result = await engine.send_new(reply_path(label), to, subject, text)
+        elif saved.get("smtp"):
+            await _send_over_smtp(saved, lambda smtp: mailer.new_message(smtp, to, subject, text), to)
+        elif label in REPLY_MAILBOXES:
+            result = await engine.send_new("", to, subject, text)
+        else:
+            raise ApiError(400, "New messages from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
+        if result != "sent":
+            raise ApiError(400, "Not sent: n8n refused this message.")
+        store.add_sent(None, label, to, subject, text, user.id, clock())
+        log.info("%s sent a new message from %s", user.email, label)
+        return {"result": "sent"}
 
     @app.get("/api/emails/{row_id}/activity")
     async def activity(row_id: RowId, user: User = Depends(current_user)):

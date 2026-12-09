@@ -69,9 +69,9 @@ def test_the_list_counts_and_filters_hold_only_the_mail_a_person_sees(office):
     client, _, _, _ = office
     ana = client("ana").get("/api/inbox?view=all").json()
     assert [item["id"] for item in ana["items"]] == [1]
-    assert ana["total"] == 1 and ana["counts"]["reply"] == 1 and ana["counts"]["all"] == 1
+    assert ana["total"] == 1 and ana["counts"]["reply"] == 1 and ana["counts"]["open"] == 1
     assert ana["mailboxes"] == [["gmail", 1]]
-    assert ana["reply_mailboxes"] == ["gmail"]
+    assert ana["reply_mailboxes"] == ana["send_mailboxes"] == ["gmail"]
     # Asking for the other mailbox by name finds nothing.
     assert client("ana").get("/api/inbox?view=all&mailbox=22112002").json()["items"] == []
     ben = client("ben").get("/api/inbox?view=all").json()
@@ -96,6 +96,12 @@ def test_the_page_carries_neither_the_list_nor_an_email_of_another_mailbox(offic
     lambda c: c.post("/api/emails/2/reply", json={"text": "Hello"}, headers=H),
     lambda c: c.post("/api/emails/2/labels", json={"priority": "Low"}, headers=H),
     lambda c: c.post("/api/emails/2/assign", json={"user_id": None}, headers=H),
+    lambda c: c.post("/api/emails/2/snooze", json={"until": time.time() + 3600}, headers=H),
+    lambda c: c.post("/api/emails/2/opened", json={}, headers=H),
+    lambda c: c.get("/api/emails/2/comments"),
+    lambda c: c.post("/api/emails/2/comments", json={"text": "Hello", "mentions": []}, headers=H),
+    lambda c: c.get("/api/emails/2/thread"),
+    lambda c: c.get("/api/emails/2/contact"),
 ])
 def test_an_email_of_another_mailbox_answers_like_one_that_does_not_exist(office, call):
     client, engine, store, ids = office
@@ -105,7 +111,16 @@ def test_an_email_of_another_mailbox_answers_like_one_that_does_not_exist(office
     assert hidden.status_code == 404 and hidden.json() == HIDDEN
     assert engine.statuses == [] and engine.fields == [] and engine.replies == []
     assert store.assignee(2) == ids["ana"] and store.activity(2) == []
+    assert store.snoozes() == {} and store.comments([2]) == []
     assert call(client("ben")).status_code != 404  # the one who sees the mailbox gets on with it
+
+
+def test_the_thread_names_who_can_be_mentioned_on_that_email_only(office):
+    """So the @ list offers only teammates who see the email; the team list still says nothing about who sees what."""
+    client, _, _, ids = office
+    ana = client("ana")
+    assert set(ana.get("/api/emails/1/thread").json()["people"]) == {ids["boss"], ids["ana"], ids["cleo"]}  # gmail: not Ben
+    assert all("mailboxes" not in person for person in ana.get("/api/inbox").json()["people"])
 
 
 def test_a_hidden_email_someone_else_holds_still_answers_not_found(office):
@@ -163,3 +178,13 @@ def test_admins_choose_who_sees_which_mailbox(office):
     assert ana.get("/api/users/mailboxes").status_code == 403
     assert ana.put(f"/api/users/{ids['ana']}/mailboxes", json={"mailboxes": None}, headers=H).status_code == 403
     assert store.mailbox_access(ids["ana"]) == {"gmail"}
+
+
+def test_a_new_message_from_another_mailbox_answers_like_one_that_does_not_exist(office):
+    client, engine, _, _ = office
+    body = {"mailbox": "22112002", "to": "bea@client.example", "subject": "Your order", "text": "It ships today."}
+    hidden = client("ana").post("/api/messages", json=body, headers=H)
+    assert (hidden.status_code, hidden.json()) == (404, {"error": "This mailbox was not found."})
+    assert client("ben").post("/api/messages", json=body, headers=H).status_code == 400  # sees it; it cannot send
+    assert client("ana").post("/api/messages", json={**body, "mailbox": "gmail"}, headers=H).status_code == 200
+    assert [m[0] for m in engine.new_messages] == [""]
