@@ -101,11 +101,11 @@ flowchart LR
 | `integrations.py` | Talks to n8n's public API as an admin (`N8nAdmin`: workflows, credentials); builds a collector; swaps the AI model node; the **`PROVIDERS` table** of the nine AI providers; the OpenRouter model catalogue; Telegram checks | `integrations_api.py`, `web.py` |
 | `notify.py` | The app's own Telegram notices through MailFlow · Notify (the bot token stays in n8n): quiet signed-in mailboxes once per quiet spell, the Microsoft client secret once a day, new contact requests; the quiet and secret rules the status check uses too | `watchdog.py` (each round), `contact.py`, `integrations_api.py` |
 | `n8n.py` | The `Engine`: reads and changes rows of the `MailFlow emails` table through n8n's API, keeps the 30-day list in memory, calls the Reply webhook | `web.py`, `integrations_api.py` (status check) |
-| `queue.py` | The work queue's rules: views, filters, order, the late rule, the topic and sender lists, and `with_priority` (old P1–P3 rows read as High–Low) | `web.py`, `n8n.py` |
+| `queue.py` | The work queue's rules: views and their filters (pills), snoozes, order, the late rule, the topic and sender lists, the thread key (sender + subject) and the contact card, and `with_priority` (old P1–P3 rows read as High–Low) | `web.py`, `n8n.py` |
 | `auth.py` | Password hashing, sign-in with lockout, sessions, matching a Google identity to an account | `web.py`, `cli.py` |
 | `google.py` | Google OpenID Connect with PKCE: the start URL and the code-for-token exchange | `web.py` (only when configured) |
-| `store.py` | The app's SQLite file: users, sessions, failed logins, Google sign-ins in progress, assignments, activity, mailboxes (SMTP settings, sealed passwords), workflow backups | `web.py`, `auth.py`, `integrations_api.py`, `cli.py` |
-| `mailer.py` | Checks an IMAP or SMTP sign-in; builds and sends a threaded SMTP reply | `web.py` (replies), `integrations_api.py` (checks) |
+| `store.py` | The app's SQLite file: users, sessions, failed logins, Google sign-ins in progress, assignments, activity, snoozes, comments and mentions, replies and messages sent, mailboxes (SMTP settings, sealed passwords), workflow backups | `web.py`, `auth.py`, `integrations_api.py`, `cli.py` |
+| `mailer.py` | Checks an IMAP or SMTP sign-in; builds and sends a threaded SMTP reply, or a new message | `web.py` (replies, new messages), `integrations_api.py` (checks) |
 | `vault.py` | Seals and opens SMTP passwords with `MAILFLOW_SECRET_KEY` (Fernet) | `web.py`, `integrations_api.py`, `config.py` |
 | `config.py` | Reads the settings from the environment once; refuses to start without the required ones | `web.py` (`main_app`); its `Settings` go to `n8n.py`, `integrations.py`, `google.py` |
 | `cli.py` | `mailflow user add\|list\|reset\|disable\|enable` on the server; passwords typed at a prompt | an admin in a shell (`docker compose exec mailflow mailflow user …`) |
@@ -350,22 +350,50 @@ and anything else as Medium, so the app works before and after the live n8n is m
 ### The queue: views and order
 
 The app shows emails received in the last **30 days** (at most 3,000, newest first from n8n; emails
-dated more than a day in the future are left out). Views (`queue.py`), with keys `1`–`6`:
+dated more than a day in the future are left out). Views (`queue.py`), with keys `1`–`5` for the
+first five (decision M19):
 
-| View | Shows |
-|---|---|
-| Needs reply (default) | Needs a reply and open |
-| Mine | Assigned to me and not done |
-| High priority | High and not done |
-| Waiting on customer | Status `waiting` |
-| Done | Status `done` |
-| Everything | All |
+| View | Shows | Pills above the list |
+|---|---|---|
+| Open (default) | Status `open`, not snoozed | All · Mine · Unassigned |
+| Later | Status `waiting`, or snoozed and not done | All · Snoozed · Waiting |
+| Done | Status `done` | |
+| High priority | High, not done, not snoozed | All · Mine · Unassigned |
+| Needs reply | Needs a reply, open, not snoozed | All · Mine · Unassigned |
+| Mentioned | Emails where the reader has a mention not yet seen | |
+| Everything | All | |
 
-Working views are ordered **High → Medium → Low, then oldest first**; Done and Everything are
-newest first. Filters by mailbox, topic and sender; search on the page. An open email that needs a
-reply shows "waiting X h", red once it is late. Statuses are `open` → `waiting` (replied, waiting
-on the customer) → `done`; Reopen sets `open`. The page applies a change at once and saves it in
-the background; Undo (`Z`) puts it back.
+`who=<person>` narrows any view to the emails one person holds (the sidebar's Assigned
+conversations). The old names `mine` and `waiting` open Open → Mine and Later → Waiting; any other
+unknown view or pill is refused (400). Working views are ordered **High → Medium → Low, then oldest
+first**; Done, Everything and Mentioned newest first; Later → Snoozed by the time each wakes. Filters
+by mailbox, topic and sender; search on the page. An open email that needs a reply and is late shows
+a red "waiting X h" in place of its time. Statuses are `open` → `waiting` (replied, waiting on the
+customer) → `done`; Reopen sets `open`. The page applies a change at once and saves it in the
+background; Undo (`Z`) puts it back.
+
+**Snooze (Later).** A snooze is a row in the app's `snoozes` table (email, until, who), not a status
+in n8n. While its time is ahead the email is in Later; once it has passed, the email is back in Open
+with no job or timer (the rule is checked on every read) and marked *Snooze ended* until someone
+opens it, which removes the row. Done and a sent reply remove it too. Times are picked in the
+reader's own day and kept as a moment in time.
+
+**Comments and mentions.** Team-only notes on an email (`comments`), never part of a reply. A mention
+(`mentions`) is kept only for an active person who sees the email's mailbox, never for the writer,
+and counts under Mentioned until that person opens the email. Writers delete their own comments,
+admins any.
+
+**The thread and the contact card.** n8n keeps one row per email and no thread id, so the thread of
+an email is every row from the same sender address with the same subject once leading `Re:`, `Fw:`,
+`Fwd:`, `AW:`, `SV:` are set aside, from the mailboxes the reader sees, plus what the team did on
+those rows: replies and new messages sent from MailFlow (`sent`, written only after the send went
+out), comments and activity. A different topic under the same subject from the same sender joins the
+thread; a reply with a changed subject starts a new one. The contact card counts the sender's emails
+in the rows the app holds (30 days) and lists one line per thread.
+
+**New messages.** From a mailbox that can send: over its SMTP settings, or through its reply
+workflow in n8n, which takes `mode: "new"` (Gmail *send*, Microsoft Graph `sendMail`) besides
+replies; the app adds that branch to existing reply workflows on start, after a backup.
 
 **Speed** (decision M14): the list is kept in memory for 15 s, then served at once while a fresh
 copy is read (up to 6 hours old; the sidebar says *Updating from n8n…*). The page arrives with the
@@ -374,8 +402,9 @@ list embedded, and asks for a fresh list every minute and when the tab comes bac
 ### Assigning and taking
 
 Who has which email is kept in the app's SQLite (`assignments`), not in n8n, so no workflow can
-overwrite it (decision M15). **Take** (`A`) puts your name on it and it shows under Mine. Staff can
-only take an email nobody has, or let theirs go; an admin gives any email to anyone or to nobody.
+overwrite it (decision M15). **Take** (`A`) puts your name on it and it shows under Open → Mine and
+under your name in the sidebar. Staff can only take an email nobody has, or let theirs go; an admin
+gives any email to anyone or to nobody.
 Two people changing it at once: the second gets "Someone changed who has this email just now"
 (409). Every action (took it, gave it to…, replied, marked Done, changed the priority…) is written
 to the email's **activity** log with who and when.
@@ -551,10 +580,9 @@ unnoticed in a mailbox nobody opened that day.
    **sender** (who is writing), **needs a reply** yes/no, a one-line **summary** and a **next
    step**. The hackathon topics and senders are in §2.3a; until 2026-11-19 these were
    customer-service types and a **mood**.
-3. Show all of them on **one web page** as a work queue: by default what needs a reply, High first
-   and oldest first, with views (Needs reply, Mine, High priority, Waiting on customer, Done,
-   Everything), filters by mailbox, topic and sender, and a "waiting X h" label that turns red when
-   an email is late.
+3. Show all of them on **one web page** as a work queue: by default what is open, High first and
+   oldest first, with views (Open, Later, Done, High priority, Needs reply, Mentioned, Everything),
+   filters by mailbox, topic and sender, and a "waiting X h" label in red when an email is late.
 4. Track each email's **status**: `open` → `waiting` (replied, waiting on the customer) →
    `done`; **Reopen** sets it back to `open`.
 5. Send a **Telegram alert** for every **High** email.
@@ -715,9 +743,9 @@ carry it. *Code of conduct* is shown in red. The Telegram High alert names the t
 ### 2.4 The pages
 
 **Since 2026-11-19 the page is the MailFlow web app** ([`app/`](../app/), decision M11) at
-`https://mailflow.22112002.xyz`: one account per person, three panes (the sidebar with search,
-views and mailboxes; the queue; the open email with its action bar, AI card, message and reply
-box), and on a phone one pane at a time with the sidebar as a drawer. How it behaves is in
+`https://mailflow.22112002.xyz`: one account per person, laid out like Front since 1.4 (the sidebar
+on a grey frame; the list and the open email, with its thread, comments and reply, in one card; an
+app panel and the app icons on the right), and on a phone one pane at a time with the sidebar as a drawer. How it behaves is in
 [How each thing is handled](#how-each-thing-is-handled); the keys and screens in
 [app/README.md](../app/README.md#the-page). Signed out, `/` is a public page that explains
 MailFlow, with **Sign in**.
@@ -731,13 +759,20 @@ Waiting with Undo, and an optional **Continue with Google** sign-in for existing
 bundled, a new logo mark, a light/dark switch on every page, and **Settings** for admins in place
 of the Integrations and Manage users dialogs.
 
-The page as it was before the new look (made-up example emails from `deck/demo_server.py`; it
-still shows the purple colours and P1 labels); the n8n first version used the
+**Front's look (2026-12-09, decision M19).** The owner's team asked for the page to look and work like
+Front's current inbox. Laid out from Front's own screenshots: Open / Later / Done / Drafts, Pinned,
+Views, the shared mailboxes and who holds what in the sidebar; pills and a filter menu over a list of
+plain rows (unread dot, name, time, subject, preview, two labels); a compact header with the AI's
+one-line summary; the thread with folded earlier emails, our replies, activity lines and the team's
+comments; snooze, @mentions, a new message window, drafts kept in the browser, and an app panel
+(Contact, AI, Activity, Mailboxes). The purple accent comes back with it.
+
+The page today (made-up example emails from `deck/demo_server.py`); the n8n first version used the
 [mock-up](images/inbox-mockup.png) as its target:
 
 ![The MailFlow page](images/app/queue.png)
 
-Dark mode and the sign-in page, same caveat: [queue-dark.png](images/app/queue-dark.png),
+Dark mode and the sign-in page: [queue-dark.png](images/app/queue-dark.png),
 [login.png](images/app/login.png).
 
 **The first pages (n8n, switched off on 2026-11-19, kept inactive for rollback).** Both were n8n
@@ -913,7 +948,7 @@ The detail is under [How each thing is handled](#how-each-thing-is-handled); in 
 | Mailbox passwords and keys | IMAP passwords, AI keys and the bot token only in n8n credentials; SMTP passwords sealed with `MAILFLOW_SECRET_KEY`; never sent back to the browser, never in exports or this repo |
 | Email text sent to an AI | Default is local Ollama: nothing leaves the server. Settings says plainly when a cloud provider is chosen and what is sent; a cloud model needs the company's OK first |
 | Settings changes n8n | Admins only; each change checked first and undone on failure; a copy of each workflow kept before it changes |
-| Old data piling up | Emails deleted after 90 days; assignments and activity after 120 |
+| Old data piling up | Emails deleted after 90 days; assignments, activity, snoozes, comments, mentions and sent replies after 120 |
 | Mailboxes changed by MailFlow | Collectors read only, with the IMAP action set to *nothing* (do not mark as read) |
 
 ## 8. Operations
@@ -978,6 +1013,7 @@ The detail is under [How each thing is handled](#how-each-thing-is-handled); in 
 | M16 | **Setup from the page, landing page** (2026-11-26): admins connect IMAP mailboxes, choose the AI model, set the Telegram alerts (all written to n8n through its public API), and set SMTP so any mailbox can reply (sent by the app, password sealed with `MAILFLOW_SECRET_KEY`); a public page at `/` | Keep all setup in the n8n editor; SMTP replies as an n8n workflow; storing every password in the app | The owner wanted it simple for the user. n8n keeps the IMAP passwords, keys and bot token in its own encrypted credentials. Send Email cannot set `In-Reply-To`, so threaded SMTP replies come from the app; that one password must then live in the app, sealed |
 | M17 | **One Settings page and a new look** (2026-12-01): Settings (health line, Mailboxes, AI model, Alerts, Team) replaces the Integrations and Manage users dialogs ([app/README.md](../app/README.md#settings-admins)); Add mailbox in one step with replies over the same sign-in; nine AI providers with a searchable model list from OpenRouter's public catalogue; neutral colours, Inter bundled, light/dark switch | Keep the Integrations dialog (four tabs) and the Manage users dialog | Setup was spread over two dialogs. A mailbox and its replies usually share one sign-in, so one step does both. OpenRouter's public catalogue names and prices most providers' models without a key. The font is served by the app itself, so the CSP stays at `'self'` |
 | M18 | **High / Medium / Low** instead of P1 / P2 / P3 (2026-12-01), in the prompt, schema, alert, app and table; `tools/migrate_priority.py` moves a running n8n over; the app reads both | Keep P1–P3 | The words say how soon to answer without a legend. Reading both lets the app go first and the n8n migration follow |
+| M19 | **Front's look and the team features that go with it** (2026-12-09): Open / Later / Done views with pills, snooze, team-only comments with @mentions, the thread (sender + subject), a contact card, new messages from any mailbox that can send (SMTP, or a `mode: "new"` branch added to the n8n reply workflows), drafts kept in the browser | Keep the M17 page and add features to it; thread by Message-ID chains (`In-Reply-To` is not collected); drafts on the server | The owner's team works in Front's habits. Everything new is the team's own data, so it lives in the app's SQLite next to M15's assignments and needs no change to the n8n table; only sending a new message needs n8n, as replies already did. Threading by sender + subject needs no new column; its limits are written down (§ the queue) |
 
 ## 12. Risks
 
