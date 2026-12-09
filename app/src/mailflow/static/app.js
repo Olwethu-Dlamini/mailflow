@@ -1792,6 +1792,9 @@ const COUNTED = {
   unassigned: (item) => IN_VIEW.open(item) && IN_PILL.unassigned(item),
   mine: (item) => IN_VIEW.open(item) && IN_PILL.mine(item),
 };
+// Whether an email is in a view and pill; a name from the address that is no view counts as all.
+const inViewAndPill = (view, pill, item) => (Object.hasOwn(IN_VIEW, view) ? IN_VIEW[view] : IN_VIEW.all)(item)
+  && (Object.hasOwn(IN_PILL, pill) ? IN_PILL[pill] : IN_PILL.all)(item);
 // And its order (queue.py): Done, Everything and Mentioned newest first; snoozed soonest awake
 // first; the rest High to Low then oldest first. received_at is ISO 8601 in one format, so text
 // order is time order.
@@ -1860,7 +1863,7 @@ function applyLocally(id, patch, known = null) {
 // (the email before the change) keeps the list's number of matches right.
 function placeRow(key, list, now, was = null) {
   const parts = keyParts(key);
-  const fits = (item) => (IN_VIEW[parts.view] || IN_VIEW.all)(item) && (IN_PILL[parts.pill] || IN_PILL.all)(item)
+  const fits = (item) => inViewAndPill(parts.view, parts.pill, item)
     && (!parts.who || item.assignee === Number(parts.who))
     && (!parts.mailbox || item.mailbox === parts.mailbox) && (!parts.topic || item.type === parts.topic) && (!parts.sender || item.sender === parts.sender)
     && (!list.q || matches(item, wordsOf(list.q)));
@@ -1884,7 +1887,7 @@ async function change(id, patch, path, body, known = null) {
   const s = state();
   const listed = listedItem(id) || known;
   const wasOpen = s.id === String(id);
-  const leaves = Boolean(listed && inbox) && s.view !== "drafts" && !((IN_VIEW[s.view] || IN_VIEW.all)({ ...listed, ...patch }) && (IN_PILL[s.pill] || IN_PILL.all)({ ...listed, ...patch }));
+  const leaves = Boolean(listed && inbox) && s.view !== "drafts" && !inViewAndPill(s.view, s.pill, { ...listed, ...patch });
   const next = wasOpen && leaves ? neighbour(1) || neighbour(-1) || "" : null;
 
   const now = applyLocally(id, patch, known);
