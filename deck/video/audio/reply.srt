@@ -1,4 +1,4 @@
 1
-00:00:00,100 --> 00:00:06,193
-The reply goes out from the same mailbox, in the same conversation, and the email moves to Waiting on customer.
+00:00:00,100 --> 00:00:05,520
+The reply goes out from the same mailbox, in the same conversation, and the email moves to Later.
 

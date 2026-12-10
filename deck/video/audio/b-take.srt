@@ -3,6 +3,6 @@
 To avoid double answers, an organiser takes the email, and their name shows on it for everyone.
 
 2
-00:00:05,362 --> 00:00:10,350
-The reply leaves from the hackathon's own address, and the email moves to Waiting on customer.
+00:00:05,362 --> 00:00:09,725
+The reply leaves from the hackathon's own address, and the email moves to Later.
 

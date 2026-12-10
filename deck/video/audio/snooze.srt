@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:01,037
+Not now?
+
+2
+00:00:00,987 --> 00:00:02,658
+Press H and pick a time.
+
+3
+00:00:02,658 --> 00:00:07,910
+The email leaves Open, waits under Later, and comes back to Open by itself when the time comes.
+

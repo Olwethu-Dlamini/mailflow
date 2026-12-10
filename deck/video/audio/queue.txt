@@ -1,1 +1,1 @@
-en-US-AndrewNeural	The queue opens on Needs reply. High-priority emails come first, then the oldest. On the left are the views: Needs reply, Mine, High priority, Waiting on customer, Done and Everything, each with a count, and every mailbox below them.
+en-US-AndrewNeural	The queue opens on Open. High-priority emails come first, then the oldest. On the left: Open, Mentioned, Later and Done, then pinned views like High priority and Needs reply, every shared mailbox, and what each teammate holds. The pills above the list narrow it to mine, or to nobody's.

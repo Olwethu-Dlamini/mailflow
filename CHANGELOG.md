@@ -4,6 +4,11 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **The tour video shows the 1.4 page** (`deck/MailFlow-tour.mp4`, 5:42): new chapters for the whole
+  conversation, the contact panel, snooze, internal comments with an @mention, and a new message with
+  its draft; the other chapters say what the new sidebar, pills and panels are called. The
+  presenter's walkthrough (`docs/WALKTHROUGH.md` and its PDF) follows the same order.
+
 ## 1.4.0 - 2026-12-09
 
 - **The page looks and works like Front.** The sidebar sits on a grey frame with **Open**,

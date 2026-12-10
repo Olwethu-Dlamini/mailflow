@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Every email shows its whole conversation: the sender's earlier emails, folded to one line each, the replies the team sent from MailFlow, and the team's internal comments. One click opens an earlier email.

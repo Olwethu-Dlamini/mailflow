@@ -1,1 +1,1 @@
-en-US-AndrewNeural	Waiting on customer holds the emails that were answered and wait for the other side. Done holds the finished ones. Everything shows all of them, and Reopen puts an email back in the queue.
+en-US-AndrewNeural	Later holds the emails waiting for the other side, and the snoozed ones with the time they come back. Done holds the finished ones. Everything shows all of them, and the status Open puts an email back in the queue.

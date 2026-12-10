@@ -1,0 +1,4 @@
+1
+00:00:00,100 --> 00:00:06,975
+The contact panel on the right shows who is writing: how many emails they sent, and their other conversations, one click away.
+
