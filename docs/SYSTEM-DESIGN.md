@@ -393,7 +393,11 @@ in the rows the app holds (30 days) and lists one line per thread.
 
 **New messages.** From a mailbox that can send: over its SMTP settings, or through its reply
 workflow in n8n, which takes `mode: "new"` (Gmail *send*, Microsoft Graph `sendMail`) besides
-replies; the app adds that branch to existing reply workflows on start, after a backup.
+replies; the app adds that branch to existing reply workflows on start, after a backup. Over SMTP the
+To line carries a name: the one typed (`Name <address>`), or else the name the address signs its
+emails with in the rows the sender sees. A bare To from a numbers-only domain counts towards spam
+(SpamAssassin `PDS_NAKED_TO_NUMERO`, 2 points, measured on mail-tester for 22112002.xyz). The n8n
+workflows take the address only.
 
 **Speed** (decision M14): the list is kept in memory for 15 s, then served at once while a fresh
 copy is read (up to 6 hours old; the sidebar says *Updating from n8n…*). The page arrives with the

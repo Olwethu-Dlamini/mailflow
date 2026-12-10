@@ -1018,10 +1018,21 @@ def create_app(
 
     # new messages
 
+    async def _known_name(user: User, address: str) -> str:
+        """The name `address` signs with in the emails `user` sees; "" when n8n cannot be read just now
+        (the message still goes, with the bare address)."""
+        try:
+            rows = await engine.recent_rows()
+        except EngineDown:
+            return ""
+        seen = visible(user)
+        return queue.known_name([r for r in rows if _shows(seen, r)], address)
+
     @app.post("/api/messages")
     async def new_message(body: NewMessage, user: User = Depends(current_user)):
-        to, subject, text = body.to.strip(), " ".join(body.subject.split()), body.text.strip()
-        if not mailer.ADDRESS.fullmatch(to):
+        to_name, to = mailer.recipient(body.to)
+        subject, text = " ".join(body.subject.split()), body.text.strip()
+        if not to:
             raise ApiError(400, "Write one email address.")
         if not subject or len(subject) > MAX_SUBJECT:
             raise ApiError(400, "Write a subject (at most 300 characters).")
@@ -1032,10 +1043,11 @@ def create_app(
             raise ApiError(404, "This mailbox was not found.")
         saved = store.mailbox(label) or {}
         result = "sent"
-        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox
+        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox; it takes the address only
             result = await engine.send_new(reply_path(label), to, subject, text)
         elif saved.get("smtp"):
-            await _send_over_smtp(saved, lambda smtp: mailer.new_message(smtp, to, subject, text), to)
+            to_name = to_name or await _known_name(user, to)
+            await _send_over_smtp(saved, lambda smtp: mailer.new_message(smtp, to_name, to, subject, text), to)
         elif label in REPLY_MAILBOXES:
             result = await engine.send_new("", to, subject, text)
         else:

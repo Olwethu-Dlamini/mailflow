@@ -588,7 +588,7 @@ def test_a_new_message_from_gmail_or_a_signed_in_mailbox_goes_through_n8n(sendin
 
 @pytest.mark.parametrize(("changes", "said"), [
     ({"to": "two@client.example, three@client.example"}, "Write one email address."),
-    ({"to": "Bea <bea@client.example>"}, "Write one email address."),
+    ({"to": "Bea <bea@client.example>, Cid <cid@client.example>"}, "Write one email address."),
     ({"to": "bea"}, "Write one email address."),
     ({"subject": "  "}, "Write a subject (at most 300 characters)."),
     ({"subject": "x" * 301}, "Write a subject (at most 300 characters)."),
@@ -600,6 +600,17 @@ def test_a_new_message_must_have_one_address_a_subject_text_and_a_mailbox_that_s
     response = client.post("/api/messages", json=message(**changes), headers=H)
     assert (response.status_code, response.json()) == (400, {"error": said})
     assert FakeSmtp.sent == [] and engine.new_messages == [] and sent_rows(store) == []
+
+
+def test_a_new_message_names_its_recipient_as_typed_or_as_they_sign_their_emails(sending):
+    """A bare To from a numbers-only domain like 22112002.xyz counts towards spam (SpamAssassin's
+    PDS_NAKED_TO_NUMERO), so the To line carries a name whenever there is one."""
+    client, engine, store = sending
+    assert client.post("/api/messages", json=message(to="Bea Smith <bea@client.example>"), headers=H).status_code == 200
+    assert client.post("/api/messages", json=message(to="ANN@buyer.example"), headers=H).status_code == 200  # Ann wrote to us
+    assert [sent["To"] for sent in FakeSmtp.sent] == ["Bea Smith <bea@client.example>", "Ann Buyer <ANN@buyer.example>"]
+    assert FakeSmtp.recipients == [["bea@client.example"], ["ANN@buyer.example"]]
+    assert [row["to_address"] for row in sent_rows(store)] == ["bea@client.example", "ANN@buyer.example"]
 
 
 def test_a_crafted_address_is_refused_at_once(sending):

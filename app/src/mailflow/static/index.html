@@ -64,7 +64,7 @@
 <form id="compose" class="compose" aria-labelledby="compose-title" hidden>
   <div class="compose-head"><span id="compose-title">New message</span><button type="button" class="icon-btn" id="compose-close" aria-label="Close (the draft is kept)" title="Close (the draft is kept)"></button></div>
   <label class="compose-field">From <select name="mailbox" aria-label="From"></select></label>
-  <label class="compose-field">To <input name="to" type="email" autocomplete="off" spellcheck="false" aria-label="To"></label>
+  <label class="compose-field">To <input name="to" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="name@example.com or Name &lt;name@example.com&gt;" aria-label="To"></label>
   <label class="compose-field">Subject <input name="subject" maxlength="300" autocomplete="off" aria-label="Subject"></label>
   <textarea name="text" placeholder="Write your message…" aria-label="Message"></textarea>
   <div class="compose-foot">

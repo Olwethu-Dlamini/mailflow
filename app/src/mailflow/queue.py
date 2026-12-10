@@ -361,3 +361,10 @@ def contact(rows: list[dict], row: dict, assigned: dict[int, int]) -> dict:
             for r in list(newest.values())[:CONVERSATIONS]
         ],
     }
+
+
+def known_name(rows: list[dict], address: str) -> str:
+    """The name `address` signs its emails with, from the newest of `rows` that has one; "" when none."""
+    address = address.strip().lower()
+    named = [r for r in rows if str(r.get("from_address") or "").strip().lower() == address and str(r.get("from_name") or "").strip()]
+    return str(max(named, key=received)["from_name"]).strip() if named else ""
