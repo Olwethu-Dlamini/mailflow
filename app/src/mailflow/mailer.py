@@ -12,7 +12,7 @@ import smtplib
 import ssl
 from dataclasses import asdict, dataclass
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate, make_msgid
+from email.utils import formataddr, formatdate, getaddresses, make_msgid
 
 TIMEOUT = 20
 SECURITY = ("ssl", "starttls")
@@ -150,18 +150,30 @@ def reply_message(smtp: Smtp, to_name: str, to_address: str, subject: str, messa
     return message
 
 
-def new_message(smtp: Smtp, to_address: str, subject: str, text: str) -> EmailMessage:
-    """A new email as it will leave: from the mailbox, to one address, in no thread."""
+def recipient(typed: str) -> tuple[str, str]:
+    """One recipient, typed as an address or as "Name <address>": (name, address), or ("", "") when the
+    text is not exactly one address."""
+    if len(typed) > 998:  # longer than any one header line (RFC 5322); parsing megabytes would stall the server
+        return "", ""
+    found = getaddresses([typed])
+    if len(found) != 1 or not ADDRESS.fullmatch(found[0][1]):
+        return "", ""
+    return _one_line(found[0][0])[:100], found[0][1]
+
+
+def new_message(smtp: Smtp, to_name: str, to_address: str, subject: str, text: str) -> EmailMessage:
+    """A new email as it will leave: from the mailbox, to one address, in no thread. The To line carries
+    the name when there is one: a bare To from a numbers-only domain (22112002.xyz) counts towards spam."""
     to_address = to_address.strip()
     if not ADDRESS.fullmatch(to_address):
         raise MailError("Write one email address.")
     message = EmailMessage()
     try:
         message["From"] = formataddr((_one_line(smtp.from_name), smtp.from_address))
-        message["To"] = to_address
+        message["To"] = formataddr((_one_line(to_name), to_address))
         message["Subject"] = _one_line(subject) or "(no subject)"
-    except ValueError:  # a subject that decodes to a line break
-        raise MailError("This subject cannot go into an email.") from None
+    except ValueError:  # a name or subject that decodes to a line break
+        raise MailError("This name or subject cannot go into an email.") from None
     message["Date"] = formatdate(usegmt=True)
     message["Message-ID"] = make_msgid(domain=smtp.from_address.rpartition("@")[2] or None)
     message.set_content(text)

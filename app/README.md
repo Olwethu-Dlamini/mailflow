@@ -76,9 +76,11 @@ itself when its time comes, marked **Snooze ended** until someone opens it. Done
 snooze.
 
 **Reply and new message.** The reply arrow on the email (or `R`) opens the reply in place of the
-comment bar; it is sent in the same conversation and the email moves to Waiting. **+** (or `C`) opens
-a new message: pick the mailbox it goes from (those that can send), one address, a subject and the
-text. What you type in either is kept as a draft in this browser until it is sent.
+comment bar; it is sent in the same conversation and the email moves to Later. **+** (or `C`) opens
+a new message: pick the mailbox it goes from (those that can send), one recipient (an address, or
+`Name <address>`), a subject and the text. Typed as a bare address, it gets the name that person signs
+their emails with, when MailFlow has one. What you type in either is kept as a draft in this browser
+until it is sent.
 
 **The app panel.** **Contact**: the sender, their type, first email, how many they sent, their usual
 topic, and their conversations (a click opens one). **AI**: the summary, the next step, and the
