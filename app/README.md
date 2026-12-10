@@ -474,7 +474,7 @@ next to an n8n that already runs (as on `ai`):
    | `MAILFLOW_WATCHDOG_MINUTES` | no | How often the app looks for mailbox collectors n8n says are on but that stopped, and switches them off and on (default `5`; `0`: never) |
    | `MAILFLOW_REQUIRE_2FA` | no | Who must use two-step sign-in when signing in with a password: `off` (default), `admins` or `all`; those without it set it up right after their password. Google sign-in is not asked |
    | `MAILFLOW_ROW_CAP` | no | The most emails of the last 30 days the queue lists, newest first (default `3000`; each costs ~1–2 KB of the app's memory); past it the status check warns |
-   | `MAILFLOW_IMAGE` | no | Run this released image (`ghcr.io/olwethu-dlamini/mailflow:1.4.0`) instead of building the app on the host |
+   | `MAILFLOW_IMAGE` | no | Run this released image (`ghcr.io/olwethu-dlamini/mailflow:1.4.1`) instead of building the app on the host |
    | `MAILFLOW_BACKUP_COPY` | no | Where `backup.sh` copies the backups with rsync (`backup@other-host:mailflow/`); empty: kept on this host only |
    | `COOKIE_SECURE` | no | `true`; `false` only for testing over plain http |
    | `DB_PATH` | no | The app's SQLite file (default `/data/mailflow.db`, in the volume) |

@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.4.1 - 2026-12-10
+
 - **A new message names its recipient.** The To box takes `Name <address>` as well as an address; a
   bare address gets the name that person signs their emails with, when MailFlow has one. The SMTP
   message's To line then carries the name: spam filters count a bare To from a numbers-only domain
