@@ -122,6 +122,10 @@ def test_pick_a_cloud_model_from_the_list_with_a_checked_key(page):
     sign_in(page)
     open_settings(page, "AI model")
     assert "Mistral on your own server" in page.locator(".set-current").text_content()
+    page.locator(".provider").first.click()  # the model on our own server: no model list
+    local = page.locator(".set-card form")
+    assert "nothing leaves it" in local.locator(".note").text_content()
+    assert "null" not in local.text_content()  # the list's empty place, once written as the word
     page.locator(".provider", has_text="OpenAI").click()
     form = page.locator(".set-card form")
     assert "go to OpenAI" in form.locator(".note").text_content()

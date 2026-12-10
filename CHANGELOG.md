@@ -4,6 +4,13 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **A new message names its recipient.** The To box takes `Name <address>` as well as an address; a
+  bare address gets the name that person signs their emails with, when MailFlow has one. The SMTP
+  message's To line then carries the name: spam filters count a bare To from a numbers-only domain
+  like 22112002.xyz against it (2 of the 5.4 points mail-tester measured).
+- **Fixed:** with nobody holding an email, the sidebar showed the words "nullnull" under the
+  mailboxes; the AI panel showed its Next step and Sender parts as "[object HTMLHeadingElement]";
+  Settings → AI model showed "null" under the Model field for the model on your own server.
 - **The tour video shows the 1.4 page** (`deck/MailFlow-tour.mp4`, 5:42): new chapters for the whole
   conversation, the contact panel, snooze, internal comments with an @mention, and a new message with
   its draft; the other chapters say what the new sidebar, pills and panels are called. The

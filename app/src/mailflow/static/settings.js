@@ -746,7 +746,7 @@ function aiSetup(p) {
   search.addEventListener("input", () => { aiQuery = search.value; drawModels(); });
   drawModels();
 
-  form.append(...keyRow,
+  fill(form, [...keyRow,
     field("Model", typed, p.kind === "local" ? "The name as Ollama knows it, like mistral:latest" : null),
     p.kind === "local" ? null : el("div", { class: "model-browser" }, search, list),
     el("p", { class: "note" }, icon("info"), el("span", {
@@ -755,7 +755,7 @@ function aiSetup(p) {
         : `Each email's sender, subject and first 4,000 characters go to ${p.label} to be sorted. Check that the team agrees.`,
     })),
     errorLine(),
-    el("div", { class: "row-buttons" }, save));
+    el("div", { class: "row-buttons" }, save)]);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const fresh = !form.credential || form.credential.value === NEW_KEY;

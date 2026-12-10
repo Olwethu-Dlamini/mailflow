@@ -123,6 +123,11 @@ function el(tag, props = {}, ...children) {
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value === true ? "" : value);
   }
+  return fill(node, children);
+}
+// Append `children` as el() does: nested lists flattened; null, undefined and false left out (the
+// DOM's own append would write them as the text "null" or "[object HTMLElement]").
+function fill(node, children) {
   for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
@@ -456,7 +461,8 @@ function renderSidebar() {
   const to = (view, pill = "all", extra = {}) => () => go({ view, pill, who: "", topic: "", sender: "", id: "", ...extra });
   const people = (inbox.people || []).map((person) => [person, (inbox.held || {})[String(person.id)] || 0]).filter(([, n]) => n > 0);
   people.sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name));
-  $("nav").replaceChildren(
+  $("nav").replaceChildren();
+  fill($("nav"), [
     el("div", { class: "nav-group" },
       navItem({ label: "Open", count: counts.open, active: at("open") || (s.view === "open" && s.pill === "mine" && !s.topic), lead: icon("inbox"), onclick: to("open") }),
       navItem({ label: "Mentioned", count: counts.mentioned || null, hot: true, active: at("mentioned"), lead: icon("at"), onclick: to("mentioned") }),
@@ -487,7 +493,7 @@ function renderSidebar() {
         label: person.id === me.id ? `${person.name} (you)` : person.name, count: n, active: s.view === "open" && s.who === String(person.id),
         lead: avatar(person.name, "xs"), onclick: to("open", "all", { who: String(person.id) }),
       }))) : null,
-  );
+  ]);
 }
 
 let loadedAt = null;
@@ -1594,10 +1600,10 @@ function renderPanel() {
       el("button", { type: "button", class: "icon-btn", "aria-label": `Close ${title}`, onclick: () => { appPanel = ""; store("mf-panel", ""); renderPanel(); } }, icon("x"))),
     body);
   const email = openEmail;
-  if (appPanel === "boxes") return body.append(...mailboxesPanel());
+  if (appPanel === "boxes") return fill(body, mailboxesPanel());
   if (!email) return body.append(el("p", { class: "muted", text: "Open an email to see this." }));
-  if (appPanel === "contact") body.append(...contactPanel(email));
-  else if (appPanel === "ai") body.append(...aiPanel(email));
+  if (appPanel === "contact") fill(body, contactPanel(email));
+  else if (appPanel === "ai") fill(body, aiPanel(email));
   else body.append(activityPanel(String(email.id)));
 }
 

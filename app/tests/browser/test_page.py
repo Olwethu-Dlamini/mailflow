@@ -259,6 +259,28 @@ def test_the_thread_shows_the_earlier_email_our_reply_and_the_teams_comments(pag
     assert bubbles[0].startswith("@Olwethu Dlamini can we accept links")
 
 
+def test_the_sidebar_and_the_ai_panel_leave_out_the_parts_they_do_not_show(page):
+    """Seen live: with nobody holding an email the sidebar said "nullnull", and the AI panel wrote its
+    optional parts (Next step, Sender) as "[object HTMLHeadingElement]"."""
+    sign_in(page)
+    for row_id in (2, 3):  # the demo's two held emails let go: no Assigned conversations
+        page.evaluate("""async (id) => {
+            const answer = await fetch(`/api/emails/${id}/assign`, {method: "POST", body: JSON.stringify({user_id: null}),
+                headers: {"Content-Type": "application/json", "X-MailFlow": "1"}});
+            if (!answer.ok) throw new Error(await answer.text());
+        }""", row_id)
+    page.reload()
+    page.wait_for_selector("#list .item")
+    nav = page.locator("#nav").text_content()
+    assert "All mailboxes" in nav and "Assigned conversations" not in nav and "null" not in nav
+    open_email(page, "Report about a participant")
+    if page.get_attribute(".rail-btn[title=AI]", "aria-pressed") != "true":
+        page.click(".rail-btn[title=AI]")
+    panel = page.locator("#app-panel .panel-body")
+    panel.locator("h4", has_text="Next step").wait_for()
+    assert "Sender" in panel.text_content() and "[object" not in panel.text_content()
+
+
 def test_the_contact_panel_lists_the_senders_conversations(page):
     sign_in(page)
     open_email(page, "URGENT: Devpost won't accept our video")
