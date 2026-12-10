@@ -1,1 +1,1 @@
-en-US-AndrewNeural	To avoid double answers, an organiser takes the email, and their name shows on it for everyone. The reply leaves from the hackathon's own address, and the email moves to Waiting on customer.
+en-US-AndrewNeural	To avoid double answers, an organiser takes the email, and their name shows on it for everyone. The reply leaves from the hackathon's own address, and the email moves to Later.

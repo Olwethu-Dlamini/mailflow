@@ -15,33 +15,48 @@ TOUR = [
      "Each person has their own account. They sign in with their email and password, or with Google when the "
      "organisation turns that on."),
     ("queue", "The queue",
-     "The queue opens on Open. High-priority emails come first, then the oldest. On the left are the views: "
-     "Open, Later, Done, High priority, Needs reply and Everything, each with a count, and every "
-     "mailbox below them."),
+     "The queue opens on Open. High-priority emails come first, then the oldest. On the left: Open, Mentioned, "
+     "Later and Done, then pinned views like High priority and Needs reply, every shared mailbox, and what each "
+     "teammate holds. The pills above the list narrow it to mine, or to nobody's."),
     ("urgency", "High, Medium, Low",
      "Each email gets one of three urgencies. High means answer today: safety, deadlines and money. Medium means "
      "within a day. Low means no rush, or no answer needed. An email turns red when it waits too long: four hours "
      "for High, a day for Medium."),
     ("open", "One email",
-     "Opening an email shows a one-line summary, the topic, who sent it, whether it needs a reply, and a suggested "
-     "next step. Below that is the message itself, and the reply box."),
+     "Opening an email shows a one-line summary from the AI at the top, the sender and the topic, and a suggested "
+     "next step. Below that is the message itself."),
+    ("thread", "The whole conversation",
+     "Every email shows its whole conversation: the sender's earlier emails, folded to one line each, the replies "
+     "the team sent from MailFlow, and the team's internal comments. One click opens an earlier email."),
+    ("contact", "Who is writing",
+     "The contact panel on the right shows who is writing: how many emails they sent, and their other "
+     "conversations, one click away."),
     ("correct", "Correcting the sorting",
-     "If a label is wrong, anyone can change it. The email moves to where it belongs at once, and the change is "
-     "marked as a person's decision."),
+     "If a label is wrong, anyone can change it in the AI panel. The email moves to where it belongs at once, and "
+     "the change is marked as a person's decision."),
     ("take", "Who has it",
-     "To stop double answers, a team member takes the email. Their name shows on it in the queue, it appears under "
-     "Mine, and every email keeps a short log of who did what."),
+     "To stop double answers, a team member takes the email. Their face shows on it in the queue, the Mine pill "
+     "lists it, and the Activity panel keeps a short log of who did what."),
     ("reply", "Replying",
      "The reply goes out from the same mailbox, in the same conversation, and the email moves to Later."),
+    ("snooze", "Snooze",
+     "Not now? Press H and pick a time. The email leaves Open, waits under Later, and comes back to Open by "
+     "itself when the time comes."),
+    ("comment", "Internal comments",
+     "To ask a teammate, press M and write an internal comment. The sender never sees it. Type the at sign and "
+     "pick a name: that person finds the email under Mentioned."),
     ("assign", "Handing an email over",
-     "An admin can also give an email to someone else, or to nobody, from the same menu. The person it is given to "
-     "finds it under Mine."),
+     "An admin can also give an email to someone else, or to nobody. It shows under that person's name in the "
+     "sidebar, and in their Mine pill."),
     ("views", "Later and Done",
-     "Later holds the emails that were answered and wait for the other side. Done holds the finished "
-     "ones. Everything shows all of them, and the status Open puts an email back in the queue."),
+     "Later holds the emails waiting for the other side, and the snoozed ones with the time they come back. Done "
+     "holds the finished ones. Everything shows all of them, and the status Open puts an email back in the queue."),
+    ("compose", "New message",
+     "Press C to write a new email from any mailbox that can send. Close it halfway and it waits under Drafts, "
+     "kept in this browser, until it is sent."),
     ("keys", "Keyboard",
      "Everything also works from the keyboard. J and K move through the list, E marks an email done and opens the "
-     "next one, and Z undoes it."),
+     "next one, and Z undoes it. The question mark lists every key."),
     ("filter", "Search and filters",
      "Search finds any email in the last thirty days, and the sidebar narrows the list to one mailbox."),
     ("health", "Settings: health",

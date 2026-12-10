@@ -1,12 +1,16 @@
 1
-00:00:00,100 --> 00:00:02,203
-The queue opens on Needs reply.
+00:00:00,100 --> 00:00:01,686
+The queue opens on Open.
 
 2
-00:00:02,153 --> 00:00:05,206
+00:00:01,636 --> 00:00:04,689
 High-priority emails come first, then the oldest.
 
 3
-00:00:05,206 --> 00:00:14,761
-On the left are the views: Needs reply, Mine, High priority, Waiting on customer, Done and Everything, each with a count, and every mailbox below them.
+00:00:04,689 --> 00:00:14,172
+On the left: Open, Mentioned, Later and Done, then pinned views like High priority and Needs reply, every shared mailbox, and what each teammate holds.
+
+4
+00:00:14,172 --> 00:00:17,622
+The pills above the list narrow it to mine, or to nobody's.
 

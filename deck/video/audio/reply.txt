@@ -1,1 +1,1 @@
-en-US-AndrewNeural	The reply goes out from the same mailbox, in the same conversation, and the email moves to Waiting on customer.
+en-US-AndrewNeural	The reply goes out from the same mailbox, in the same conversation, and the email moves to Later.

@@ -1,1 +1,1 @@
-en-US-AndrewNeural	Opening an email shows a one-line summary, the topic, who sent it, whether it needs a reply, and a suggested next step. Below that is the message itself, and the reply box.
+en-US-AndrewNeural	Opening an email shows a one-line summary from the AI at the top, the sender and the topic, and a suggested next step. Below that is the message itself.

@@ -36,32 +36,37 @@ rebuilt with `bash deck/video/make.sh`; what the videos say is in `deck/video/na
 | 1 | Welcome page, signed out | "One queue for every mailbox. Collect, sort, work the queue, reply and close." |
 | 2 | Sun/moon button, top right | "Light or dark: it follows the device, or pick one. Same switch inside the app, next to your name." |
 | 3 | **Sign in** | "One account per person: email and password, or Continue with Google when we turn it on." |
-| 4 | The queue, the views on the left | "Needs reply first. High priority first, then the oldest. Mine, High priority, Waiting, Done, Everything." |
-| 5 | Point at a **High** chip, a **Medium** one, a red age badge | "High is answer today: safety, deadlines, money. Medium within a day. Low no rush. Red means it has waited too long: 4 hours for High, a day for Medium." |
-| 6 | Open an email | "A one-line summary, the topic, who sent it, whether it needs a reply, and the next step. Then the message and the reply box." |
-| 7 | Change **Priority** on an email | "If the sorting is wrong, anyone fixes it. The email moves, and it is marked as a person's decision." |
-| 8 | Press **A** on an email | "Taking it stops double answers: my name shows on it, it is under Mine, and the email keeps a log." |
-| 9 | Write a reply, **Ctrl+Enter** | "It leaves from the same mailbox, in the same conversation, and the email moves to Waiting." |
-| 10 | As admin, **Who has it** → another person | "An admin can hand an email to someone, or to nobody." |
-| 11 | Keys **4**, **5**, **6** | "Waiting on customer, Done, Everything. Reopen puts an email back." |
-| 12 | **J**, **K**, **E**, **Z** | "All from the keyboard: move, done, undo. **?** shows every key." |
-| 13 | Search "visa"; click a mailbox in the sidebar | "Search the last 30 days, or look at one mailbox." |
+| 4 | The queue, the sidebar on the left, the pills above the list | "Open first: High priority first, then the oldest. Open, Mentioned, Later, Done; pinned views; every shared mailbox; what each teammate holds. Pills: All, Mine, Unassigned." |
+| 5 | Point at a **High** chip, a row without one, a red age badge | "High is answer today: safety, deadlines, money. Medium within a day. Low no rush. Red means it has waited too long: 4 hours for High, a day for Medium." |
+| 6 | Open an email | "A one-line summary from the AI, the sender and topic, the next step. Then the message." |
+| 7 | Open **URGENT: Devpost won't accept our video**, click the folded earlier email | "The whole conversation: their earlier email, our reply from MailFlow, the team's comments." |
+| 8 | The **Contact** icon on the right | "Who is writing: how many emails, and their other conversations." |
+| 9 | **AI** panel → change **Priority** | "If the sorting is wrong, anyone fixes it. The email moves, and it is marked as a person's decision." |
+| 10 | Press **A** on an email | "Taking it stops double answers: my face shows on it, it is under Mine, and the Activity panel keeps a log." |
+| 11 | **R**, write a reply, **Ctrl+Enter** | "It leaves from the same mailbox, in the same conversation, and the email moves to Later." |
+| 12 | **H** → Tomorrow | "Not now: it waits under Later and comes back to Open by itself." |
+| 13 | **M**, type a comment with **@Thabo**, Enter | "An internal note the sender never sees. Thabo finds it under Mentioned." |
+| 14 | As admin, **Who has it** → another person | "An admin can hand an email to someone, or to nobody. It shows under their name in the sidebar." |
+| 15 | Keys **2**, **3**, then More → **Everything** | "Later: waiting on the other side, or snoozed with the time it comes back. Done. Everything. Status Open puts an email back." |
+| 16 | **C**, write, close it, open **Drafts**, **Ctrl+Enter** | "A new email from any mailbox that can send. A half-written one waits under Drafts, in this browser." |
+| 17 | **J**, **K**, **E**, **Z** | "All from the keyboard: move, done, undo. **?** shows every key." |
+| 18 | Search "visa"; click a mailbox in the sidebar | "Search the last 30 days, or look at one mailbox." |
 
 ### The admin's side: Settings (account menu → Settings)
 
 | # | Show / click | Say |
 |---|---|---|
-| 14 | The health line on top, **Details** | "One check of every connection. When something needs a look it says what, with a Fix button." |
-| 15 | **Mailboxes** list | "Each mailbox: collecting or paused, the last email, how replies go out." |
-| 16 | **Add mailbox** → Gmail → address + a wrong password → **Connect** | "Pick where it lives. MailFlow signs in first, so a wrong password is caught here." |
-| 17 | The right password → **Connect** | "Now it collects, and replies leave from the same address: one form, not two." |
-| 18 | **Replies** on another mailbox | "For a mailbox added earlier: the outgoing server. Tested, then the password is stored encrypted." |
-| 19 | **AI model**: the provider cards, then OpenRouter's model list, search "flash" | "Private on our server by default. Or nine cloud providers; OpenRouter gives hundreds of models with one key. Prices and context shown, recommended on top, keys checked first." |
-| 20 | Click the private model, **Use** | "Every change keeps a copy of the setup before it: going back is one click." |
-| 21 | **Labels**: pick "Customer support", **Use this set**, rename a topic | "The topics and rules are ours to set: start from a set for our kind of team, then adjust. Saving keeps a copy first." |
-| 22 | **Alerts** | "High-priority emails and errors go to a Telegram chat." |
-| 23 | **Team**: add a person, then Disable | "Add people as staff or admin, reset a password, switch an account off." |
-| 24 | **Team**: Thabo's **All mailboxes** → Only these: hello@ → **Save** | "Each person can be limited to some mailboxes: they never see the rest, and nobody can hand them an email from it." |
+| 19 | The health line on top, **Details** | "One check of every connection. When something needs a look it says what, with a Fix button." |
+| 20 | **Mailboxes** list | "Each mailbox: collecting or paused, the last email, how replies go out." |
+| 21 | **Add mailbox** → Gmail → address + a wrong password → **Connect** | "Pick where it lives. MailFlow signs in first, so a wrong password is caught here." |
+| 22 | The right password → **Connect** | "Now it collects, and replies leave from the same address: one form, not two." |
+| 23 | **Replies** on another mailbox | "For a mailbox added earlier: the outgoing server. Tested, then the password is stored encrypted." |
+| 24 | **AI model**: the provider cards, then OpenRouter's model list, search "flash" | "Private on our server by default. Or nine cloud providers; OpenRouter gives hundreds of models with one key. Prices and context shown, recommended on top, keys checked first." |
+| 25 | Click the private model, **Use** | "Every change keeps a copy of the setup before it: going back is one click." |
+| 26 | **Labels**: pick "Customer support", **Use this set**, rename a topic | "The topics and rules are ours to set: start from a set for our kind of team, then adjust. Saving keeps a copy first." |
+| 27 | **Alerts** | "High-priority emails and errors go to a Telegram chat." |
+| 28 | **Team**: add a person, then Disable | "Add people as staff or admin, reset a password, switch an account off." |
+| 29 | **Team**: Thabo's **All mailboxes** → Only these: hello@ → **Save** | "Each person can be limited to some mailboxes: they never see the rest, and nobody can hand them an email from it." |
 
 ## 4. How it is built (1 minute)
 

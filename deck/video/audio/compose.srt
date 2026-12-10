@@ -1,0 +1,8 @@
+1
+00:00:00,100 --> 00:00:03,621
+Press C to write a new email from any mailbox that can send.
+
+2
+00:00:03,571 --> 00:00:08,475
+Close it halfway and it waits under Drafts, kept in this browser, until it is sent.
+

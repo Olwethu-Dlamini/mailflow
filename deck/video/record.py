@@ -245,13 +245,16 @@ def scenes_for(page, rec):
 
     async def queue():
         await rec.point(L("#list .item").first, pause=1.2)
-        await rec.point(L(".nav-item[title='Open']"), pause=0.7)
-        await rec.point(L(".nav-item[title='Later']"), pause=0.5)
-        await rec.point(L(".nav-item[title='Done']"), pause=0.4)
-        await rec.point(L(".nav-item[title='High priority']"), pause=0.6)
+        await rec.point(L(".nav-item[title='Open']"), pause=0.5)
+        await rec.point(L(".nav-item[title='Mentioned']"), pause=0.4)
+        await rec.point(L(".nav-item[title='Later']"), pause=0.3)
+        await rec.point(L(".nav-item[title='Done']"), pause=0.5)
+        await rec.point(L(".nav-item[title='High priority']"), pause=0.5)
         await rec.point(L(".nav-item[title='Needs reply']"), pause=0.5)
-        await rec.point(L(".nav-item[title='More']"), pause=0.6)  # Everything sits under More
-        await rec.point(L(".nav-item[title='hello@']"), pause=0.5)
+        await rec.point(L(".nav-item[title='hello@']"), pause=0.6)
+        await rec.point(L(".nav-item[title='Thabo Nkosi']"), pause=1.0)
+        await rec.point(L(".pill-btn:has-text('Mine')"), pause=0.5)
+        await rec.point(L(".pill-btn:has-text('Unassigned')"), pause=0.3)
 
     async def urgency():
         await rec.point(L("#list .item .tag.High").first, pause=2.6)
@@ -265,6 +268,25 @@ def scenes_for(page, rec):
         await rec.point(L(".head-meta .tags"), pause=1.4)
         await rec.point(L(".head-ai .next"), pause=1.2)
         await rec.point(L("article[aria-label='The email'] .body"), pause=1.0)
+
+    async def thread():
+        await open_email("URGENT: Devpost won't accept our video")
+        cards = L("#thread .msg")
+        await page.wait_for_selector("#thread .comment")
+        await rec.point(cards.nth(0), pause=1.6)  # the earlier email, folded
+        await rec.point(cards.nth(1), pause=1.6)  # our reply from MailFlow
+        await rec.point(L("#thread .comment").first, pause=1.6)
+        await rec.click(cards.nth(0).locator(".msg-head"))
+        await page.wait_for_selector("#thread .msg .folded-body .body")
+        await wait(0.6)
+        await rec.point(L("#thread .msg .folded-body .body").first, pause=0.6)
+
+    async def contact():
+        await panel("Contact")
+        await page.wait_for_selector(".panel-body .links li")
+        await rec.point(L("#app-panel .panel-who"), pause=1.0)
+        await rec.point(L("#app-panel .facts"), pause=1.4)
+        await rec.point(L("#app-panel .links li").nth(1), pause=1.0)
 
     async def correct():
         await open_email("Can we use code we wrote before?")
@@ -289,6 +311,34 @@ def scenes_for(page, rec):
         await page.keyboard.press("Control+Enter")
         await page.wait_for_function("() => document.querySelector('#toast')?.textContent.startsWith('Reply sent')")
 
+    async def snooze():
+        await open_email("Can we use code we wrote before?")
+        await wait(0.6)
+        await page.keyboard.press("h")
+        tomorrow = L(".pop-item:has-text('Tomorrow')")
+        await tomorrow.wait_for()
+        await rec.point(L(".pop-item").first, pause=0.6)
+        await rec.click(tomorrow)
+        await page.wait_for_function("() => ![...document.querySelectorAll('#list .item .subject')]"
+                                     ".some((s) => s.textContent === 'Can we use code we wrote before?')")
+        await wait(0.6)
+        await rec.point(L(".nav-item[title='Later']"), pause=0.8)
+
+    async def comment():
+        await open_email("Visa invitation letter")
+        await wait(0.4)
+        await page.keyboard.press("m")
+        bar = L(".comment-bar textarea")
+        await rec.type(bar, "Can you send the letter today @Tha", 45)
+        await page.wait_for_selector(".mentions-list:not([hidden]) button:has-text('Thabo Nkosi')")
+        await wait(0.8)
+        await page.keyboard.press("Enter")  # picks Thabo from the list
+        await bar.press_sequentially("please?", delay=45)
+        await page.keyboard.press("Enter")  # sends
+        sent = L("#thread .comment", has_text="Can you send the letter today")
+        await sent.wait_for()
+        await rec.point(sent.locator(".at"), pause=1.0)
+
     async def assign():
         await open_email("Visa invitation letter")
         who = L("select[aria-label='Who has it']")
@@ -297,11 +347,12 @@ def scenes_for(page, rec):
         await page.wait_for_selector("#list .item.selected .holder")
         await wait(0.8)
         await rec.point(L("#list .item.selected .holder"), pause=0.6)
+        await rec.point(L(".nav-item[title='Thabo Nkosi']"), pause=0.8)
 
     async def views():
         await page.keyboard.press("2")
         await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Later')")
-        await rec.point(L("#list .item").first, pause=2.2)
+        await rec.point(L("#list .item .tag.later").first, pause=2.2)  # snoozed: when it comes back
         await page.keyboard.press("3")
         await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Done')")
         await open_email("I'd like to volunteer")
@@ -310,6 +361,25 @@ def scenes_for(page, rec):
         await rec.click(L(".nav-item[title='Everything']"))
         await page.wait_for_function("() => document.querySelector('.list-title')?.textContent === 'Everything'")
         await wait(1.2)
+        await page.keyboard.press("1")
+
+    async def compose():
+        await page.keyboard.press("c")
+        form = L("#compose")
+        await form.wait_for()
+        await rec.type(form.locator("input[name=to]"), "judges@example.com", 30)
+        await rec.type(form.locator("input[name=subject]"), "Late video links", 30)
+        await rec.type(form.locator("textarea"), "Team Byte Me will send their video link by 18:30.", 24)
+        await rec.click(L("#compose-close"))
+        await page.wait_for_function("() => document.querySelector('.nav-item[title=Drafts] .n')?.textContent === '1'")
+        await rec.click(L(".nav-item[title=Drafts]"))
+        await page.wait_for_function("() => document.querySelector('.list-title')?.textContent.startsWith('Drafts')")
+        await rec.click(L("#list .item", has_text="Late video links"))
+        await form.wait_for()
+        await wait(0.6)
+        await page.keyboard.press("Control+Enter")
+        await page.wait_for_selector("#toast:has-text('Sent from hello@')")
+        await wait(1.0)
         await page.keyboard.press("1")
 
     async def keys():
@@ -323,6 +393,11 @@ def scenes_for(page, rec):
         await page.wait_for_selector("#toast .toast-action")
         await wait(1.4)
         await page.keyboard.press("z")
+        await wait(1.0)
+        await page.keyboard.press("?")
+        await page.wait_for_selector("#shortcuts-dialog[open]")
+        await wait(2.0)
+        await page.keyboard.press("Escape")
 
     async def filter_():
         search = L("#search")
@@ -545,8 +620,10 @@ def scenes_for(page, rec):
         await page.keyboard.press("1")
 
     return {
-        "intro": intro, "theme": theme, "signin": signin, "queue": queue, "urgency": urgency, "open": open_, "correct": correct,
-        "take": take, "reply": reply, "assign": assign, "views": views, "keys": keys, "filter": filter_, "health": health,
+        "intro": intro, "theme": theme, "signin": signin, "queue": queue, "urgency": urgency, "open": open_,
+        "thread": thread, "contact": contact, "correct": correct, "take": take, "reply": reply, "snooze": snooze,
+        "comment": comment, "assign": assign, "views": views, "compose": compose, "keys": keys, "filter": filter_,
+        "health": health,
         "boxes": boxes, "add": add, "added": added, "replies": replies, "ai": ai, "back": back, "labels": labels_, "alerts": alerts, "team": team,
         "close": close,
         "t-intro": t_intro, "t-queue": t_queue, "t-take": t_take, "t-add": t_add, "t-ai": t_ai, "t-team": t_team,

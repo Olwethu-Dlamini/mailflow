@@ -6,3 +6,7 @@ Everything also works from the keyboard.
 00:00:02,153 --> 00:00:07,946
 J and K move through the list, E marks an email done and opens the next one, and Z undoes it.
 
+3
+00:00:07,946 --> 00:00:10,050
+The question mark lists every key.
+

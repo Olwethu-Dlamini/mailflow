@@ -1,8 +1,8 @@
 1
-00:00:00,100 --> 00:00:02,816
-If a label is wrong, anyone can change it.
+00:00:00,100 --> 00:00:03,789
+If a label is wrong, anyone can change it in the AI panel.
 
 2
-00:00:02,766 --> 00:00:07,730
+00:00:03,739 --> 00:00:08,703
 The email moves to where it belongs at once, and the change is marked as a person's decision.
 

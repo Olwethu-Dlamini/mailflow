@@ -1,1 +1,1 @@
-en-US-AndrewNeural	Everything also works from the keyboard. J and K move through the list, E marks an email done and opens the next one, and Z undoes it.
+en-US-AndrewNeural	Everything also works from the keyboard. J and K move through the list, E marks an email done and opens the next one, and Z undoes it. The question mark lists every key.

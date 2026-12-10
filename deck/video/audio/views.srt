@@ -1,12 +1,12 @@
 1
-00:00:00,100 --> 00:00:04,330
-Waiting on customer holds the emails that were answered and wait for the other side.
+00:00:00,100 --> 00:00:05,087
+Later holds the emails waiting for the other side, and the snoozed ones with the time they come back.
 
 2
-00:00:04,280 --> 00:00:05,963
+00:00:05,037 --> 00:00:06,720
 Done holds the finished ones.
 
 3
-00:00:05,963 --> 00:00:09,641
-Everything shows all of them, and Reopen puts an email back in the queue.
+00:00:06,720 --> 00:00:10,735
+Everything shows all of them, and the status Open puts an email back in the queue.
 

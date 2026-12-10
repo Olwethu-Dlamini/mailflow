@@ -1,0 +1,12 @@
+1
+00:00:00,100 --> 00:00:03,705
+To ask a teammate, press M and write an internal comment.
+
+2
+00:00:03,655 --> 00:00:05,170
+The sender never sees it.
+
+3
+00:00:05,170 --> 00:00:09,280
+Type the at sign and pick a name: that person finds the email under Mentioned.
+

@@ -1,0 +1,1 @@
+en-US-AndrewNeural	Press C to write a new email from any mailbox that can send. Close it halfway and it waits under Drafts, kept in this browser, until it is sent.
