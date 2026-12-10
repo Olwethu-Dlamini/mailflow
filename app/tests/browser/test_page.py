@@ -193,8 +193,12 @@ def test_correcting_the_priority_reorders_the_list_and_reaches_n8n(page):
     page.wait_for_selector(".panel-body select[aria-label=Priority]")
     page.select_option(".panel-body select[aria-label=Priority]", "Low")
     page.wait_for_function("() => document.querySelector('.head-ai')?.title.includes('corrected by a person')")
-    # Low now: among the Low ones, oldest first (the hoodie offer is older, the Devpost notice newer)
-    assert subjects(page)[-3:] == [OPEN_ORDER[7], OPEN_ORDER[0], OPEN_ORDER[8]]
+    # Low now: among the Low ones, oldest first (the hoodie offer is older, the Devpost notice newer).
+    # The row moves after the header changes (a short animation): wait for it, then check.
+    expected = [OPEN_ORDER[7], OPEN_ORDER[0], OPEN_ORDER[8]]
+    page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll('#list .item .subject')]"
+                           ".map((s) => s.textContent).slice(-3)) === JSON.stringify(want)", arg=expected)
+    assert subjects(page)[-3:] == expected
     wait_for_server(page, 3, "priority", "Low")
     row = next(r for r in demo_server.ROWS if r["id"] == 3)  # what the stand-in n8n now holds
     assert (row["priority"], row["sorted_by"]) == ("Low", "person")
