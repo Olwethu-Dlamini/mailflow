@@ -105,6 +105,8 @@ const ICONS = {
   at: ["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"],
   message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
   doc: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z", "M14 2v5h5", "M9 13h6", "M9 17h6"],
+  expand: ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
+  shrink: ["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M3 21l7-7"],
 };
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -314,12 +316,13 @@ function draftCount() {
 // Each kind of draft has its own timer, so typing in one never cancels the other's save.
 let replyDraftTimer = null;
 let messageDraftTimer = null;
-function keepReplyDraft(email, text) {
+function keepReplyDraft(email, fields) {
   clearTimeout(replyDraftTimer);
   replyDraftTimer = setTimeout(() => {
     const id = String(email.id);
-    if (text.trim()) drafts.replies[id] = { text, subject: email.subject || "", from: email.from_name || email.from_address || "", at: Date.now() };
-    else delete drafts.replies[id];
+    if (Object.values(fields).some((value) => value.trim())) {
+      drafts.replies[id] = { ...fields, subject: email.subject || "", from: email.from_name || email.from_address || "", at: Date.now() };
+    } else delete drafts.replies[id];
     saveDrafts();
   }, 400);
 }
@@ -1340,31 +1343,68 @@ function focusComment() {
 // Ctrl+Enter (⌘+Enter on a Mac) sends, as in Gmail and Front.
 const sendKey = (event) => event.key === "Enter" && (event.ctrlKey || event.metaKey);
 
+// "Cc" and "Bcc" links that open their address line, as in Gmail; a line with addresses stays open.
+function ccLinks(lines) {
+  return el("span", { class: "cc-links" }, lines.map((line) => {
+    const input = line.querySelector("input");
+    const link = el("button", { type: "button", class: "link-btn", text: input.getAttribute("aria-label"), hidden: !line.hidden,
+      onclick: () => { line.hidden = false; link.hidden = true; input.focus(); } });
+    return link;
+  }));
+}
+
+// The button that makes a writing box bigger, and back; remembered per kind of box ("reply", "compose").
+let bigBoxes = stored("mf-big", {});
+function sizeButton(box, kind) {
+  const button = el("button", { type: "button", class: "icon-btn size-btn" });
+  const show = () => {
+    const big = box.classList.contains("big");
+    button.title = big ? "Make it smaller" : "Make it bigger";
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(big));
+    button.replaceChildren(icon(big ? "shrink" : "expand"));
+  };
+  button.addEventListener("click", () => {
+    bigBoxes = { ...bigBoxes, [kind]: box.classList.toggle("big") };
+    store("mf-big", bigBoxes);
+    show();
+  });
+  box.classList.toggle("big", Boolean(bigBoxes[kind]));
+  show();
+  return button;
+}
+
 function replyBox(email) {
   const id = String(email.id);
+  const saved = drafts.replies[id] || {};
   const text = el("textarea", { rows: "5", required: true, placeholder: `Write to ${email.from_name || email.from_address}…`, "aria-label": "Reply" });
-  text.value = drafts.replies[id]?.text || "";
-  text.addEventListener("input", () => keepReplyDraft(email, text.value));
+  text.value = saved.text || "";
+  const line = (name, label) => el("label", { class: "reply-field", hidden: !saved[name] }, label,
+    el("input", { name, type: "text", inputmode: "email", autocomplete: "off", spellcheck: "false", "aria-label": label, value: saved[name] || "" }));
+  const lines = [line("cc", "Cc"), line("bcc", "Bcc")];
+  const [cc, bcc] = lines.map((l) => l.querySelector("input"));
+  const keep = () => keepReplyDraft(email, { text: text.value, cc: cc.value, bcc: bcc.value });
   const send = el("button", { type: "submit", class: "btn primary" }, "Send", el("kbd", { text: "Ctrl ↵" }));
-  text.addEventListener("keydown", (event) => {
-    if (sendKey(event)) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
   const form = el("form", {
     class: "reply",
+    oninput: keep,
+    onkeydown: (event) => {
+      if (sendKey(event)) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    },
     onsubmit: async (event) => {
       event.preventDefault();
       if (!text.value.trim()) return;
       send.disabled = true;
       send.firstChild.textContent = "Sending…";
       try {
-        await api(`/api/emails/${email.id}/reply`, { method: "POST", body: { text: text.value } });
+        await api(`/api/emails/${email.id}/reply`, { method: "POST", body: { text: text.value, cc: cc.value, bcc: bcc.value } });
         setCachedStatus(email.id, "waiting");
         dropReplyDraft(id);
         replying = "";
-        toast("Reply sent. The email is now waiting on the customer.");
+        toast("Reply sent. The email waits under Later.");
         await render();
         loadThread(id);
         loadActivity(id);
@@ -1378,11 +1418,14 @@ function replyBox(email) {
   },
     el("div", { class: "reply-to" }, icon("reply"),
       el("span", {}, "Reply from ", el("b", { text: email.mailbox }), " to ", el("b", { text: email.from_address || "" })),
+      ccLinks(lines),
       el("button", { type: "button", class: "icon-btn", title: "Close the reply (the draft is kept)", "aria-label": "Close the reply", onclick: focusComment }, icon("x"))),
+    lines,
     text,
     el("div", { class: "reply-foot" },
-      el("span", { class: "hint", text: "Sent in the same conversation; the email then moves to Waiting." }),
+      el("span", { class: "hint", text: "Sent in the same conversation; the email then waits under Later." }),
       send));
+  form.querySelector(".reply-to .icon-btn").before(sizeButton(form, "reply"));
   return form;
 }
 
@@ -1705,12 +1748,18 @@ $("compose-btn").append(icon("plus"));
 $("compose-btn").addEventListener("click", () => openCompose());
 $("compose-close").append(icon("x"));
 $("compose-close").addEventListener("click", closeCompose);
+$("compose-close").before(sizeButton($("compose"), "compose"));
+const composeLines = () => [...$("compose").querySelectorAll(".cc-line")];
 function openCompose() {
   const form = $("compose");
   const boxes = inbox?.send_mailboxes || [];
   const draft = drafts.message || {};
   form.mailbox.replaceChildren(...boxes.map((name) => el("option", { value: name, text: name, selected: name === draft.mailbox })));
   form.to.value = draft.to || "";
+  form.cc.value = draft.cc || "";
+  form.bcc.value = draft.bcc || "";
+  for (const line of composeLines()) line.hidden = !line.querySelector("input").value;
+  form.querySelector(".cc-links").replaceWith(ccLinks(composeLines()));
   form.subject.value = draft.subject || "";
   form.text.value = draft.text || "";
   const error = form.querySelector(".error");
@@ -1727,8 +1776,8 @@ function closeCompose() {
 }
 $("compose").addEventListener("input", () => {
   const form = $("compose");
-  const fields = { mailbox: form.mailbox.value, to: form.to.value, subject: form.subject.value, text: form.text.value };
-  drafts.message = fields.to.trim() || fields.subject.trim() || fields.text.trim() ? { ...fields, at: Date.now() } : null;
+  const fields = { mailbox: form.mailbox.value, to: form.to.value, cc: form.cc.value, bcc: form.bcc.value, subject: form.subject.value, text: form.text.value };
+  drafts.message = [fields.to, fields.cc, fields.bcc, fields.subject, fields.text].some((value) => value.trim()) ? { ...fields, at: Date.now() } : null;
   clearTimeout(messageDraftTimer);
   messageDraftTimer = setTimeout(saveDrafts, 400);
 });
@@ -1746,7 +1795,7 @@ $("compose").addEventListener("submit", async (event) => {
   const form = event.target;
   const error = form.querySelector(".error");
   const send = form.querySelector("button[type=submit]");
-  const body = { mailbox: form.mailbox.value, to: form.to.value.trim(), subject: form.subject.value.trim(), text: form.text.value };
+  const body = { mailbox: form.mailbox.value, to: form.to.value.trim(), cc: form.cc.value.trim(), bcc: form.bcc.value.trim(), subject: form.subject.value.trim(), text: form.text.value };
   if (!body.to || !body.subject || !body.text.trim()) {
     error.textContent = "Fill in To, Subject and the message.";
     error.hidden = false;

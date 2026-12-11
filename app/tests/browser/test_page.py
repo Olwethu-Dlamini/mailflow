@@ -298,11 +298,14 @@ def test_the_contact_panel_lists_the_senders_conversations(page):
     wait_for_subject(page, "Team name change")
 
 
-def test_a_new_message_goes_out_and_its_draft_is_kept_until_then(page):
+def test_a_new_message_goes_out_with_copies_and_its_draft_is_kept_until_then(page):
     sign_in(page)
     page.keyboard.press("c")
     form = page.locator("#compose")
-    form.locator("input[name=to]").fill("judges@example.com")
+    assert form.locator("input[name=cc]").is_hidden()  # Cc and Bcc open from their links, as in Gmail
+    form.locator("input[name=to]").fill("judges@example.com, Thandi <thandi@example.com>")
+    form.locator(".cc-links").get_by_role("button", name="Cc", exact=True).click()  # "Bcc" holds "Cc" too
+    form.locator("input[name=cc]").fill("mentors@example.com")
     form.locator("input[name=subject]").fill("Late video links")
     form.locator("textarea").fill("Team Byte Me will send a link by 18:30.")
     form.locator("#compose-close").click()
@@ -311,24 +314,60 @@ def test_a_new_message_goes_out_and_its_draft_is_kept_until_then(page):
     wait_for_title(page, "Drafts")
     page.locator("#list .item", has_text="Late video links").click()
     assert form.locator("textarea").input_value() == "Team Byte Me will send a link by 18:30."
-    page.keyboard.press("Control+Enter")
+    assert form.locator("input[name=cc]").input_value() == "mentors@example.com"  # its line open again, with the draft
+    assert form.locator("input[name=bcc]").is_hidden()
+    with page.expect_request("**/api/messages") as sent:
+        page.keyboard.press("Control+Enter")
+    assert sent.value.post_data_json == {"mailbox": "hello@", "to": "judges@example.com, Thandi <thandi@example.com>",
+                                         "cc": "mentors@example.com", "bcc": "", "subject": "Late video links",
+                                         "text": "Team Byte Me will send a link by 18:30."}
     page.wait_for_selector("#toast:has-text('Sent from hello@ to judges@example.com')")
     assert form.is_hidden()
     assert page.locator(".nav-item[title=Drafts] .n").count() == 0
 
 
-def test_a_reply_draft_survives_a_reload_and_is_listed_under_drafts(page):
+def test_a_reply_draft_with_a_copy_survives_a_reload_and_is_listed_under_drafts(page):
     sign_in(page)
     open_email(page, "Looking for a team")
     page.keyboard.press("r")
+    page.locator(".reply .cc-links button", has_text="Bcc").click()
+    page.locator(".reply input[name=bcc]").fill("mentors@example.com")
     page.locator(".reply textarea").fill("Hi Kabelo, try the #team-matching channel.")
     page.wait_for_function("() => document.querySelector(\".nav-item[title=Drafts] .n\")?.textContent === '1'")
     page.reload()
     page.wait_for_selector(".reply textarea")
     assert page.locator(".reply textarea").input_value() == "Hi Kabelo, try the #team-matching channel."
-    page.click(".nav-item[title=Drafts]")
-    wait_for_title(page, "Drafts")
-    assert page.locator("#list .item .subject").all_text_contents() == ["Looking for a team"]
+    assert page.locator(".reply input[name=bcc]").input_value() == "mentors@example.com"
+    assert page.locator(".reply input[name=cc]").is_hidden()
+    page.locator(".reply textarea").click()  # Ctrl+Enter sends from inside the reply
+    with page.expect_request("**/api/emails/*/reply") as sent:
+        page.keyboard.press("Control+Enter")
+    assert sent.value.post_data_json == {"text": "Hi Kabelo, try the #team-matching channel.", "cc": "", "bcc": "mentors@example.com"}
+    page.wait_for_selector("#toast:has-text('Reply sent')")
+    assert page.locator(".nav-item[title=Drafts] .n").count() == 0
+
+
+def test_the_reply_box_and_the_new_message_window_can_be_made_bigger_and_stay_so(page):
+    sign_in(page)
+    open_email(page, "Looking for a team")
+    page.keyboard.press("r")
+    small = page.locator(".reply textarea").bounding_box()["height"]
+    page.click(".reply .size-btn")
+    assert page.locator(".reply textarea").bounding_box()["height"] > 2 * small
+    assert page.get_attribute(".reply .size-btn", "aria-pressed") == "true"
+    page.keyboard.press("Escape")  # the size button has the focus: Esc leaves the email
+    page.keyboard.press("c")
+    page.click("#compose .size-btn")
+    window = page.locator("#compose").bounding_box()
+    assert window["width"] > 0.6 * page.viewport_size["width"]
+    page.reload()  # both stay as they were left
+    page.wait_for_selector("#list .item")
+    page.keyboard.press("c")
+    assert "big" in page.get_attribute("#compose", "class")
+    page.keyboard.press("Escape")  # closes the window (the big one covers the list)
+    open_email(page, "Looking for a team")
+    page.keyboard.press("r")
+    assert "big" in page.get_attribute(".reply", "class")
 
 
 @pytest.fixture
