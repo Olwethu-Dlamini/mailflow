@@ -617,12 +617,12 @@ def _link(*names: str | None) -> dict:
 
 def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_id: str, errors_id: str, shared: str = "") -> dict:
     """The reply workflow of one mailbox connected by signing in (a node's credential is fixed, so each
-    mailbox has its own). Like MailFlow · Reply: the app posts {id: Message-ID, text} with its secret;
+    mailbox has its own). Like MailFlow · Reply: the app posts {id: Message-ID, text, cc, bcc} with its secret;
     the email is looked up in the data table (only one of this mailbox), found in the mailbox by its
     Message-ID, answered in its conversation, set to waiting; the answer is sent, cannot or not_found.
     Outlook answers through Graph with Mail.Read + Mail.Send only (n8n's Outlook node would need Mail.ReadWrite);
     a shared mailbox (`shared`) under /users/{address}, with Mail.Read.Shared + Mail.Send.Shared.
-    It sends new messages too (with_new_messages)."""
+    It sends new messages too (with_new_messages), and both pass the app's Cc and Bcc on (with_copies)."""
     text = "$('Reply webhook').first().json.body.text"
     nodes = [
         _node("Reply webhook", WEBHOOK, 2, [0, 0], {
@@ -656,7 +656,6 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
         messages = graph_mailbox(shared) + "/messages"
         graph = {"authentication": "predefinedCredentialType", "nodeCredentialType": "microsoftOutlookOAuth2Api"}
         outlook = {"microsoftOutlookOAuth2Api": {"id": credential["id"], "name": credential["name"]}}
-        escaped = f"String({text}).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\r?\\n/g, '<br>')"
         nodes += [
             _node("Find in mailbox", HTTP_REQUEST, 4.2, [660, -80], {
                 "method": "GET", "url": messages, **graph, "sendQuery": True,
@@ -671,7 +670,7 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
             # Graph answers 202 with no body: alwaysOutputData lets the row be set to waiting after it.
             _node("Send reply", HTTP_REQUEST, 4.2, [1100, -160], {
                 "method": "POST", "url": f"={{{{ '{messages}/' + encodeURIComponent($json.value[0].id) + '/reply' }}}}", **graph,
-                "sendBody": True, "specifyBody": "json", "jsonBody": f"={{{{ JSON.stringify({{ comment: {escaped} }}) }}}}", "options": {},
+                "sendBody": True, "specifyBody": "json", "jsonBody": _graph_reply_json("Reply webhook", copies=False), "options": {},
             }, alwaysOutputData=True, credentials=outlook),
         ]
     nodes += [
@@ -702,6 +701,7 @@ def reply_workflow(kind: str, label: str, credential: dict, secret: dict, table_
         },
     }
     _add_new_messages(workflow)
+    _add_copies(workflow)
     return workflow
 
 
@@ -714,7 +714,9 @@ SEND_NEW = "Send new message"
 SENT_NEW = "Respond new sent"
 CANNOT_SEND = "Respond new cannot"
 NEW_NODES = (NEW_MESSAGE, CAN_SEND, SEND_NEW, SENT_NEW, CANNOT_SEND)
-ADDRESS = "^[^@\\s<>,;]+@[^@\\s<>,;]+\\.[^@\\s<>,;]+$"  # one address, as the app checks it
+ONE_ADDRESS = "[^@\\s<>,;]+@[^@\\s<>,;]+\\.[^@\\s<>,;]+"
+ADDRESSES = f"^{ONE_ADDRESS}(\\s*,\\s*{ONE_ADDRESS})*$"  # To: addresses joined with ", ", as the app posts them
+OLD_ADDRESS = f"^{ONE_ADDRESS}$"  # To before 1.5.0: one address
 
 
 def with_new_messages(workflow: dict) -> dict | None:
@@ -746,7 +748,7 @@ def _add_new_messages(workflow: dict) -> bool:
     if reply.get("type") == GMAIL:
         send = _node(SEND_NEW, GMAIL, reply.get("typeVersion", 2.1), at, {
             "resource": "message", "operation": "send", "sendTo": "={{ $json.body.to }}", "subject": "={{ $json.body.subject }}",
-            "emailType": "text", "message": "={{ $json.body.text }}", "options": {"appendAttribution": False},
+            "emailType": "text", "message": "={{ $json.body.text }}", "options": {"appendAttribution": False, **_gmail_copies("$json.body")},
         }, webhookId=str(uuid.uuid4()), credentials=credentials)
     elif reply.get("type") == HTTP_REQUEST:
         find = next((node for node in nodes if node.get("name") == "Find in mailbox"), {})
@@ -754,12 +756,10 @@ def _add_new_messages(workflow: dict) -> bool:
         if not isinstance(messages, str) or not messages.startswith(GRAPH) or not messages.endswith("/messages"):
             return False
         graph = {key: reply["parameters"][key] for key in ("authentication", "nodeCredentialType") if key in reply.get("parameters", {})}
-        message = ("{ message: { subject: $json.body.subject, body: { contentType: 'Text', content: $json.body.text }, "
-                   "toRecipients: [{ emailAddress: { address: $json.body.to } }] }, saveToSentItems: true }")
         # Graph answers 202 with no body: alwaysOutputData lets the answer be sent after it.
         send = _node(SEND_NEW, HTTP_REQUEST, reply.get("typeVersion", 4.2), at, {
             "method": "POST", "url": messages.removesuffix("/messages") + "/sendMail", **graph,
-            "sendBody": True, "specifyBody": "json", "jsonBody": f"={{{{ JSON.stringify({message}) }}}}", "options": {},
+            "sendBody": True, "specifyBody": "json", "jsonBody": _graph_new_json(copies=True), "options": {},
         }, alwaysOutputData=True, credentials=credentials)
     else:
         return False
@@ -769,7 +769,7 @@ def _add_new_messages(workflow: dict) -> bool:
     nodes += [
         _if(NEW_MESSAGE, [x + SPACING, y], _condition("={{ String($json.body.mode || '') }}", "equals", "new")),
         _if(CAN_SEND, [x + 2 * SPACING, y - 320],
-            _condition("={{ String($json.body.to || '').trim() }}", "regex", ADDRESS),
+            _condition("={{ String($json.body.to || '').trim() }}", "regex", ADDRESSES),
             _condition("={{ String($json.body.subject || '').trim() }}", "notEmpty", single=True),
             _condition("={{ String($json.body.text || '').trim() }}", "notEmpty", single=True)),
         send,
@@ -783,6 +783,105 @@ def _add_new_messages(workflow: dict) -> bool:
     links[CAN_SEND] = _link(SEND_NEW, CANNOT_SEND)
     links[SEND_NEW] = _link(SENT_NEW)
     return True
+
+
+# --- Cc and Bcc, through the reply workflows -----------------------------------------------------------
+
+
+def _gmail_copies(body: str) -> dict:
+    """The Gmail node's options (send and reply) that copy the message to the posted cc and bcc: addresses
+    joined with ", ". n8n adds no header for an empty one, so an email without them goes out as before."""
+    return {"ccList": f"={{{{ {body}.cc || '' }}}}", "bccList": f"={{{{ {body}.bcc || '' }}}}"}
+
+
+def _graph_recipients(value: str) -> str:
+    """A JavaScript expression: Graph's recipients for comma-separated addresses, or undefined for none
+    (JSON.stringify leaves the field out)."""
+    return (f"(r => r.length ? r : undefined)(String({value} || '').split(/[,;]/).map(a => a.trim()).filter(a => a)"
+            ".map(a => ({ emailAddress: { address: a } })))")
+
+
+def _graph_reply_json(hook: str, copies: bool) -> str:
+    """Graph's /reply body: the answer as HTML-escaped text, and with `copies` the posted cc and bcc
+    (left out when both are empty, so the reply goes out as before them)."""
+    body = f"$('{hook}').first().json.body"
+    escaped = f"String({body}.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\r?\\n/g, '<br>')"
+    message = ""
+    if copies:
+        message = (f", message: (String({body}.cc || '').trim() || String({body}.bcc || '').trim()) ? "
+                   f"{{ ccRecipients: {_graph_recipients(body + '.cc')}, bccRecipients: {_graph_recipients(body + '.bcc')} }} : undefined")
+    return f"={{{{ JSON.stringify({{ comment: {escaped}{message} }}) }}}}"
+
+
+def _graph_new_json(copies: bool) -> str:
+    """Graph's /sendMail body for a new message; with `copies`, To takes several addresses and the posted
+    cc and bcc are added (none left out)."""
+    if copies:
+        recipients = ", ".join(f"{field}Recipients: {_graph_recipients('$json.body.' + field)}" for field in ("to", "cc", "bcc"))
+    else:
+        recipients = "toRecipients: [{ emailAddress: { address: $json.body.to } }]"
+    return (f"={{{{ JSON.stringify({{ message: {{ subject: $json.body.subject, body: {{ contentType: 'Text', content: $json.body.text }}, "
+            f"{recipients} }}, saveToSentItems: true }}) }}}}")
+
+
+def with_copies(workflow: dict) -> dict | None:
+    """A copy of a reply workflow whose replies and new messages pass the app's Cc and Bcc on, or None
+    when they do already or the app does not know how (see _add_copies)."""
+    changed = copy.deepcopy(workflow)
+    return changed if _add_copies(changed) else None
+
+
+def _add_copies(workflow: dict) -> bool:
+    """Changes, in place, what a reply workflow made before 1.5.0 lacks for Cc and Bcc: the Gmail nodes
+    that send ("Send reply", "Send new message") get the ccList and bccList options (unless they have
+    either); the Graph ones get the body with ccRecipients and bccRecipients, only when theirs is the one
+    the app made (a body changed by hand is left as it is); "Can send?" takes several To addresses. False
+    when nothing changed."""
+    nodes = workflow.get("nodes", [])
+    hook = next((node for node in nodes if node.get("type") == WEBHOOK), None)
+    if hook is None:
+        return False
+    # Nodes after "Find in mailbox" see the email found, so a reply reads the webhook's body by name.
+    bodies = {"Send reply": f"$('{hook['name']}').first().json.body", SEND_NEW: "$json.body"}
+    changed = False
+    for node in nodes:
+        name, parameters = node.get("name"), node.get("parameters") or {}
+        if name == CAN_SEND:
+            for condition in (parameters.get("conditions") or {}).get("conditions") or []:
+                if condition.get("rightValue") == OLD_ADDRESS:
+                    condition["rightValue"] = ADDRESSES
+                    changed = True
+        elif name in bodies and node.get("type") == GMAIL:
+            options = parameters.setdefault("options", {})
+            if "ccList" not in options and "bccList" not in options:
+                options.update(_gmail_copies(bodies[name]))
+                changed = True
+        elif name in bodies and node.get("type") == HTTP_REQUEST:
+            old, new = ((_graph_reply_json(hook["name"], False), _graph_reply_json(hook["name"], True)) if name == "Send reply"
+                        else (_graph_new_json(False), _graph_new_json(True)))
+            if parameters.get("jsonBody") == old:
+                parameters["jsonBody"] = new
+                changed = True
+    return changed
+
+
+def sends_copies(workflow: dict) -> bool:
+    """The reply workflow is up to date: it sends new messages, to several To addresses, and both its
+    replies and its new messages pass the app's Cc and Bcc on."""
+    nodes = {node.get("name"): node.get("parameters") or {} for node in workflow.get("nodes", [])}
+    if any(name not in nodes for name in ("Send reply", SEND_NEW, CAN_SEND)):
+        return False
+    copies = all("ccList" in (nodes[name].get("options") or {}) or "ccRecipients" in str(nodes[name].get("jsonBody", ""))
+                 for name in ("Send reply", SEND_NEW))
+    return copies and not any(c.get("rightValue") == OLD_ADDRESS for c in (nodes[CAN_SEND].get("conditions") or {}).get("conditions") or [])
+
+
+def reply_workflow_updates(workflow: dict) -> dict | None:
+    """A copy of a reply workflow (MailFlow · Reply, or a signed-in mailbox's) with what one made before
+    lacks (new messages, Cc and Bcc), or None when it lacks nothing, or the app does not know how to change it."""
+    changed = with_new_messages(workflow) or workflow
+    changed = with_copies(changed) or changed
+    return None if changed is workflow else changed
 
 
 # --- bringing an older install's Process email up to date ---------------------------------------------------

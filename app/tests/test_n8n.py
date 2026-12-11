@@ -281,10 +281,14 @@ async def test_send_reply_posts_to_the_webhook_with_the_secret():
         sent.append(request)
         return httpx.Response(200, json={"result": "sent"})
 
-    assert await engine(handler).send_reply(9, "<abc@x>", "Thanks!") == "sent"
+    e = engine(handler)
+    assert await e.send_reply(9, "<abc@x>", "Thanks!") == "sent"
+    assert await e.send_reply(9, "<abc@x>", "Thanks!", cc="bea@example.com, cy@example.com", bcc="dan@example.com") == "sent"
     assert str(sent[0].url) == "http://n8n:5678/webhook/mailflow/reply"
     assert sent[0].headers["X-MailFlow-Secret"] == "reply-secret"
-    assert json.loads(sent[0].content) == {"id": "<abc@x>", "text": "Thanks!"}
+    # cc and bcc always go: an empty one is "", which the workflows send as no copy at all
+    assert json.loads(sent[0].content) == {"id": "<abc@x>", "text": "Thanks!", "cc": "", "bcc": ""}
+    assert json.loads(sent[1].content) == {"id": "<abc@x>", "text": "Thanks!", "cc": "bea@example.com, cy@example.com", "bcc": "dan@example.com"}
 
 
 async def test_send_reply_refused_or_odd_answer_raises_engine_down():
@@ -306,8 +310,11 @@ async def test_send_new_posts_a_new_message_to_the_same_webhooks_with_the_secret
     assert await e.send_new("mailflow/reply/abc123", "ana@example.com", "Your order", "Hello Ana") == "cannot"
     assert [str(r.url) for r in sent] == ["http://n8n:5678/webhook/mailflow/reply", "http://n8n:5678/webhook/mailflow/reply/abc123"]
     assert all(r.headers["X-MailFlow-Secret"] == "reply-secret" for r in sent)
-    assert json.loads(sent[0].content) == {"mode": "new", "to": "ana@example.com", "subject": "Your order", "text": "Hello Ana"}
+    assert json.loads(sent[0].content) == {"mode": "new", "to": "ana@example.com", "cc": "", "bcc": "", "subject": "Your order", "text": "Hello Ana"}
     assert e.version == 0  # no email of the list was answered
+    await e.send_new("", "ana@example.com, ben@example.com", "Your order", "Hello", cc="cy@example.com", bcc="dan@example.com")
+    assert json.loads(sent[2].content) == {"mode": "new", "to": "ana@example.com, ben@example.com", "cc": "cy@example.com",
+                                           "bcc": "dan@example.com", "subject": "Your order", "text": "Hello"}
 
 
 async def test_send_new_refused_or_odd_answer_raises_engine_down():

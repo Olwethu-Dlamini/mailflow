@@ -8,6 +8,8 @@ import asyncio
 import dataclasses
 import json
 import re
+import shutil
+import subprocess
 import sys
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -18,7 +20,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from test_watchdog import trigger_failed
+from test_watchdog import OLD_GRAPH_NEW, OLD_GRAPH_REPLY, trigger_failed
 from test_web import ORIGIN, PASSWORD, SETTINGS, FakeEngine
 
 from mailflow import auth, integrations, mailer, notify
@@ -793,7 +795,8 @@ def test_a_reply_workflow_sends_a_new_message_and_answers_a_reply_as_before(kind
     assert nodes["Respond new sent"]["parameters"]["responseBody"] == '{"result":"sent"}'
     assert nodes["Respond new cannot"]["parameters"]["responseBody"] == '{"result":"cannot"}'
     address = next(c["rightValue"] for c in nodes["Can send?"]["parameters"]["conditions"]["conditions"] if c["operator"]["operation"] == "regex")
-    assert re.search(address, "ana@example.com") and not any(re.search(address, a) for a in ("ana@example", "a@b.co, c@d.co", "Ana <a@b.co>"))
+    assert all(re.search(address, a) for a in ("ana@example.com", "ana@example.com, ben@example.org"))  # To: addresses joined with ", "
+    assert not any(re.search(address, a) for a in ("ana@example", "a@b.co,, c@d.co", "a@b.co, ", "Ana <a@b.co>"))
     send = nodes["Send new message"]
     assert send["credentials"] == nodes["Send reply"]["credentials"] and send["credentials"] != {}
     if kind == "gmail":
@@ -806,5 +809,52 @@ def test_a_reply_workflow_sends_a_new_message_and_answers_a_reply_as_before(kind
         assert send["parameters"]["url"] == integrations.graph_mailbox(shared) + "/sendMail"
         assert send["parameters"]["nodeCredentialType"] == "microsoftOutlookOAuth2Api"
         body = send["parameters"]["jsonBody"]
-        assert all(part in body for part in ("toRecipients", "address: $json.body.to", "subject: $json.body.subject", "contentType: 'Text'"))
+        assert all(part in body for part in ("toRecipients", "String($json.body.to ", "subject: $json.body.subject", "contentType: 'Text'"))
     assert integrations.with_new_messages(workflow) is None  # nothing left to add
+    assert integrations.reply_workflow_updates(workflow) is None and integrations.sends_copies(workflow)
+
+
+NEEDS_NODE = pytest.mark.skipif(shutil.which("node") is None, reason="node evaluates the n8n expressions")
+
+
+def evaluated(expression: str, body: dict):
+    """An n8n expression ("={{ … }}") run by node, with `body` as the webhook's: $json.body, and
+    $('Reply webhook').first().json.body for the nodes after the email was looked up."""
+    script = ("const body = JSON.parse(process.argv[2]); const $json = {body}; const $ = (node) => ({first: () => ({json: {body}})});"
+              "console.log(JSON.stringify(eval(process.argv[1])));")
+    run = subprocess.run(["node", "-e", script, expression[3:-2].strip(), json.dumps(body)], capture_output=True, text=True, check=True)
+    return json.loads(run.stdout)
+
+
+COPIES = {"cc": "bea@example.com, cy@example.com", "bcc": "dan@example.com"}
+NONE = {"cc": "", "bcc": ""}
+REPLY = {"id": "<a@x.example>", "text": "Thanks & bye\n"}
+NEW = {"mode": "new", "to": "ana@example.com", "subject": "Your order", "text": "Hello"}
+
+
+def recipients(*addresses: str) -> list[dict]:
+    return [{"emailAddress": {"address": a}} for a in addresses]
+
+
+@NEEDS_NODE
+@pytest.mark.parametrize("kind", ["gmail", "outlook"])
+def test_replies_and_new_messages_copy_to_cc_and_bcc_and_without_them_go_out_as_before(kind):
+    credential = {"id": "cred-box", "name": "MailFlow · support@"}
+    workflow = integrations.reply_workflow(kind, "support@", credential, {"id": "s", "name": "s"}, "tbl-1", ERRORS_ID)
+    nodes = {n["name"]: n["parameters"] for n in workflow["nodes"]}
+    if kind == "gmail":  # the Gmail node's options; n8n adds no Cc or Bcc for an empty one
+        for name, body in (("Send reply", REPLY), ("Send new message", NEW)):
+            options = nodes[name]["options"]
+            assert options["appendAttribution"] is False
+            assert (evaluated(options["ccList"], {**body, **COPIES}), evaluated(options["bccList"], {**body, **COPIES})) == (COPIES["cc"], COPIES["bcc"])
+            assert evaluated(options["ccList"], {**body, **NONE}) == evaluated(options["bccList"], body) == ""
+        return
+    reply, new = nodes["Send reply"]["jsonBody"], nodes["Send new message"]["jsonBody"]
+    assert json.loads(evaluated(reply, {**REPLY, **COPIES})) == {"comment": "Thanks &amp; bye<br>", "message": {
+        "ccRecipients": recipients("bea@example.com", "cy@example.com"), "bccRecipients": recipients("dan@example.com")}}
+    assert json.loads(evaluated(new, {**NEW, "to": "ana@example.com, ben@example.com", "cc": "", "bcc": "dan@example.com"}))["message"] == {
+        "subject": "Your order", "body": {"contentType": "Text", "content": "Hello"},
+        "toRecipients": recipients("ana@example.com", "ben@example.com"), "bccRecipients": recipients("dan@example.com")}
+    # Without copies Graph gets exactly what 1.4 sent.
+    assert evaluated(reply, {**REPLY, **NONE}) == evaluated(reply, REPLY) == evaluated(OLD_GRAPH_REPLY, REPLY)
+    assert evaluated(new, {**NEW, **NONE}) == evaluated(new, NEW) == evaluated(OLD_GRAPH_NEW, NEW)
