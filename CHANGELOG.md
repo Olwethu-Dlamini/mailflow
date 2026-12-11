@@ -4,6 +4,13 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.5.1 - 2026-12-11
+
+- **Mailboxes no longer stop collecting without a word.** n8n's IMAP collector could sit on a dead
+  connection for hours: no error, shown as active, nothing collected (the 22112002 mailbox, 10-11
+  Dec). Every IMAP mailbox now starts a new connection every 30 minutes; on start, MailFlow adds this
+  to the collectors made before, keeping a copy of each first. A value set by hand in n8n is kept.
+
 ## 1.5.0 - 2026-12-11
 
 - **Cc, Bcc and several recipients.** A new message takes several addresses in To, plus Cc and Bcc;
