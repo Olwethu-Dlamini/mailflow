@@ -282,8 +282,8 @@ class Watchdog:
         return column
 
     async def _update_replies(self, workflows: list[dict]) -> bool:
-        """MailFlow · Reply and each signed-in mailbox's reply workflow, made before new messages, get the
-        branch that sends one (ig.with_new_messages; saved first). One n8n refuses is logged and the others
+        """MailFlow · Reply and each signed-in mailbox's reply workflow, made before new messages or Cc and
+        Bcc, get what they lack (ig.reply_workflow_updates; saved first, in one change). One n8n refuses is logged and the others
         go on; True once each was looked at, else a later round tries again. One the app does not know how
         to change (MailFlow · Reply changed by hand) is said once and left as it is."""
         ids = {saved["reply_workflow_id"] for saved in self._store.mailboxes().values() if saved.get("reply_workflow_id")}
@@ -292,19 +292,20 @@ class Watchdog:
         for listed in (w for w in workflows if w["id"] in ids):
             try:
                 workflow = await self._n8n.workflow(listed["id"])
-                changed = ig.with_new_messages(workflow)
+                changed = ig.reply_workflow_updates(workflow)
                 if changed is not None:
                     body = json.dumps(workflow)
                     # A round after n8n refused the change saves no second copy of the same workflow.
                     if next(iter(self._store.backups(workflow["id"])), {}).get("body") != body:
                         self._store.backup_workflow(workflow["id"], body, None, self._clock())
                     await self._n8n.update_workflow(changed)
-                    log.info("watchdog: %s sends new messages too now (the copy before is kept)", listed.get("name"))
-                elif not any(node.get("name") == ig.NEW_MESSAGE for node in workflow.get("nodes", [])) and not self._replies_warned:
-                    log.warning("watchdog: %s is not a reply workflow the app knows how to change; it cannot send new messages", listed.get("name"))
+                    log.info("watchdog: %s brought up to date for new messages, Cc and Bcc (the copy before is kept)", listed.get("name"))
+                if not ig.sends_copies(changed or workflow) and not self._replies_warned:  # changed by hand where the app would change it
+                    log.warning("watchdog: %s is not a reply workflow the app knows how to change; it may not send new messages, Cc or Bcc",
+                                listed.get("name"))
                     self._replies_warned = True
             except IntegrationError as error:  # the others still go ahead; the next round tries this one again
-                log.warning("watchdog: %s cannot send new messages yet: %s", listed.get("name"), error)
+                log.warning("watchdog: %s cannot be brought up to date yet: %s", listed.get("name"), error)
                 done = False
         return done
 

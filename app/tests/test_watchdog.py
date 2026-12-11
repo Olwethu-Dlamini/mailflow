@@ -10,6 +10,7 @@ import copy
 import dataclasses
 import json
 import logging
+import re
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -369,8 +370,31 @@ REPLY_ID = "reply0000000001"
 REPLY_EXPORT = Path(__file__).resolve().parents[2] / "n8n" / "reply.json"
 
 
+# What the app's reply workflows sent through Graph, and took in To, in 1.4 (before Cc and Bcc).
+OLD_GRAPH_REPLY = ("={{ JSON.stringify({ comment: String($('Reply webhook').first().json.body.text).replace(/&/g, '&amp;')"
+                   ".replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\r?\\n/g, '<br>') }) }}")
+OLD_GRAPH_NEW = ("={{ JSON.stringify({ message: { subject: $json.body.subject, body: { contentType: 'Text', content: $json.body.text }, "
+                 "toRecipients: [{ emailAddress: { address: $json.body.to } }] }, saveToSentItems: true }) }}")
+OLD_TO = "^[^@\\s<>,;]+@[^@\\s<>,;]+\\.[^@\\s<>,;]+$"
+
+
+def made_in_1_4(workflow: dict) -> dict:
+    """A reply workflow as the app made it in 1.4: new messages to one address, no Cc or Bcc."""
+    for node in workflow["nodes"]:
+        parameters = node["parameters"]
+        if node["name"] in ("Send reply", "Send new message"):
+            if node["type"] == integrations.GMAIL:
+                parameters["options"] = {"appendAttribution": False}
+            else:
+                parameters["jsonBody"] = OLD_GRAPH_REPLY if node["name"] == "Send reply" else OLD_GRAPH_NEW
+        if node["name"] == "Can send?":
+            next(c for c in parameters["conditions"]["conditions"] if c["operator"]["operation"] == "regex")["rightValue"] = OLD_TO
+    return workflow
+
+
 def made_before_new_messages(workflow: dict) -> dict:
     """A reply workflow as the app made it before new messages: the webhook links straight to "Get email"."""
+    made_in_1_4(workflow)
     workflow["nodes"] = [n for n in workflow["nodes"] if n["name"] not in integrations.NEW_NODES]
     for name in integrations.NEW_NODES:
         workflow["connections"].pop(name, None)
@@ -378,12 +402,12 @@ def made_before_new_messages(workflow: dict) -> dict:
     return workflow
 
 
-def signed_in(world: World, kind: str, shared: str = "") -> str:
-    """A mailbox connected by signing in before new messages; its reply workflow's id."""
+def signed_in(world: World, kind: str, shared: str = "", made=made_before_new_messages) -> str:
+    """A mailbox connected by signing in before new messages (or as `made` makes it); its reply workflow's id."""
     credential = {"id": "cred-support", "name": "MailFlow · support@"}
     secret = {"id": "cred-secret", "name": "MailFlow app secret"}
     workflow = integrations.reply_workflow(kind, "support@", credential, secret, EMAILS_TABLE, ERRORS_ID, shared)
-    world.n8n.workflows["reply-support"] = {**made_before_new_messages(workflow), "id": "reply-support", "active": True}
+    world.n8n.workflows["reply-support"] = {**made(workflow), "id": "reply-support", "active": True}
     world.store.save_oauth("support@", kind, "support@example.com", "coll-support", "cred-support", "reply-support", 1, NOW - 86400, shared)
     return "reply-support"
 
@@ -405,6 +429,7 @@ def test_a_signed_in_mailboxs_reply_workflow_learns_new_messages_once_and_is_kep
         k: v for k, v in before["connections"].items() if k != "Reply webhook"}
     send = next(n for n in workflow["nodes"] if n["name"] == "Send new message")
     assert send["credentials"] == next(n for n in before["nodes"] if n["name"] == "Send reply")["credentials"]
+    assert integrations.sends_copies(workflow)  # Cc and Bcc in the same change
     (backup,) = world.store.backups(reply_id)
     assert json.loads(backup["body"])["nodes"] == before["nodes"]  # saved as it was, before the change
     changed = copy.deepcopy(workflow)
@@ -422,8 +447,14 @@ def test_the_hand_made_mailflow_reply_learns_new_messages_with_its_own_gmail_cre
     workflow = world.n8n.workflows[REPLY_ID]
     nodes = {n["name"]: n for n in workflow["nodes"]}
     for node in exported["nodes"]:  # every node it had is still there, with its credential and settings
-        assert {k: v for k, v in nodes[node["name"]].items() if k != "position"} == {k: v for k, v in node.items() if k != "position"}
+        kept = {k: v for k, v in nodes[node["name"]].items() if k != "position"}
+        if node["name"] == "Send reply":  # which gains Cc and Bcc, and nothing else
+            options = kept["parameters"]["options"]
+            assert (options.pop("ccList"), options.pop("bccList")) == (
+                "={{ $('Reply webhook').first().json.body.cc || '' }}", "={{ $('Reply webhook').first().json.body.bcc || '' }}")
+        assert kept == {k: v for k, v in node.items() if k != "position"}
     assert nodes["Send new message"]["credentials"] == {"gmailOAuth2": {"name": "MailFlow Gmail"}}
+    assert set(nodes["Send new message"]["parameters"]["options"]) == {"appendAttribution", "ccList", "bccList"}
     assert nodes["Send new message"]["parameters"]["operation"] == "send"
     assert workflow["connections"]["New message?"]["main"][1] == [{"node": "Get email", "type": "main", "index": 0}]
     assert workflow["connections"]["Can reply?"] == exported["connections"]["Can reply?"]
@@ -436,13 +467,55 @@ def test_a_reply_workflow_n8n_refuses_to_save_is_tried_again_and_the_others_go_a
     world.n8n.refuse.add(("PUT", f"/workflows/{REPLY_ID}"))
     with caplog.at_level(logging.WARNING, logger="mailflow.watchdog"):
         world.round()
-    assert "cannot send new messages yet" in caplog.text
+    assert "cannot be brought up to date yet" in caplog.text
     assert "New message?" in node_names(world.n8n.workflows[reply_id])
     assert "New message?" not in node_names(world.n8n.workflows[REPLY_ID])
     world.n8n.refuse.clear()
     world.round(NOW + 5 * MINUTE)
     assert "New message?" in node_names(world.n8n.workflows[REPLY_ID])
     assert len(world.store.backups(REPLY_ID)) == 1  # the copy from the refused round, not a second one
+
+
+@pytest.mark.parametrize(("kind", "shared"), [("gmail", ""), ("outlook", ""), ("outlook", "desk@contoso.example")])
+def test_a_reply_workflow_made_in_1_4_learns_cc_and_bcc_once_and_is_kept_first(world, kind, shared):
+    reply_id = signed_in(world, kind, shared, made=made_in_1_4)
+    before = copy.deepcopy(world.n8n.workflows[reply_id])
+    assert not integrations.sends_copies(before)
+    world.round()
+    workflow = world.n8n.workflows[reply_id]
+    fresh = integrations.reply_workflow(kind, "support@", {"id": "cred-support", "name": "MailFlow · support@"},
+                                        {"id": "cred-secret", "name": "MailFlow app secret"}, EMAILS_TABLE, ERRORS_ID, shared)
+    # Now just what the app makes today (the conditions' random ids aside), its links untouched.
+    def settings(w: dict) -> dict:
+        return {n["name"]: re.sub(r'"id": "[0-9a-f-]{36}"', "", json.dumps(n["parameters"])) for n in w["nodes"]}
+
+    assert settings(workflow) == settings(fresh)
+    assert workflow["connections"] == before["connections"]
+    (backup,) = world.store.backups(reply_id)
+    assert json.loads(backup["body"])["nodes"] == before["nodes"]
+    changed = copy.deepcopy(workflow)
+    restarted = Watchdog(N8nAdmin(SETTINGS, transport=httpx.MockTransport(world.n8n)), world.engine, world.store, lambda: world.now)
+    asyncio.run(restarted.check())  # a later start of the app finds nothing left to add
+    assert world.n8n.workflows[reply_id] == changed and len(world.store.backups(reply_id)) == 1
+
+
+def test_a_graph_reply_changed_by_hand_is_left_as_it_is_and_said_once(world, caplog):
+    def by_hand(workflow: dict) -> dict:
+        made_in_1_4(workflow)
+        reply = next(n for n in workflow["nodes"] if n["name"] == "Send reply")
+        reply["parameters"]["jsonBody"] = "={{ JSON.stringify({ comment: 'Our own words' }) }}"
+        return workflow
+
+    reply_id = signed_in(world, "outlook", made=by_hand)
+    del world.n8n.workflows[REPLY_ID]  # the stand-in's MailFlow · Reply (a webhook only) would be said instead
+    with caplog.at_level(logging.WARNING, logger="mailflow.watchdog"):
+        world.round()
+        world.round(NOW + 5 * MINUTE)
+    nodes = {n["name"]: n["parameters"] for n in world.n8n.workflows[reply_id]["nodes"]}
+    assert nodes["Send reply"]["jsonBody"] == "={{ JSON.stringify({ comment: 'Our own words' }) }}"
+    assert "ccRecipients" in nodes["Send new message"]["jsonBody"]  # what the app knows is still brought up to date
+    (said,) = [r.getMessage() for r in caplog.records if "not a reply workflow the app knows how to change" in r.getMessage()]
+    assert said.startswith("watchdog: MailFlow · Reply from support@ ")
 
 
 # --- Telegram notices through MailFlow · Notify (notify.py), checked each round ---------------------

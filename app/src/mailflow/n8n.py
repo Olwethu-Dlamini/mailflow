@@ -250,20 +250,23 @@ class Engine:
         except (ValueError, AttributeError):
             return None
 
-    async def send_reply(self, row_id: int, message_id: str, text: str, path: str = "") -> str:
+    async def send_reply(self, row_id: int, message_id: str, text: str, path: str = "", cc: str = "", bcc: str = "") -> str:
         """Ask MailFlow · Reply (or, with `path`, a signed-in mailbox's reply workflow) to answer the email
-        in its mailbox. Returns 'sent', 'cannot' or 'not_found'."""
-        result = await self._reply_webhook(path, {"id": message_id, "text": text})
+        in its mailbox, with copies to `cc` and `bcc` (addresses joined with ", "; "" for none).
+        Returns 'sent', 'cannot' or 'not_found'."""
+        result = await self._reply_webhook(path, {"id": message_id, "text": text, "cc": cc, "bcc": bcc})
         if result not in REPLY_RESULTS:
             raise EngineDown("the Reply workflow answered something unexpected")
         if result == "sent":  # MailFlow · Reply sets the row to waiting; also when it is not in memory yet
             self._changed(row_id, {"status": "waiting"})
         return result
 
-    async def send_new(self, path: str, to: str, subject: str, text: str) -> str:
+    async def send_new(self, path: str, to: str, subject: str, text: str, cc: str = "", bcc: str = "") -> str:
         """Ask the same reply workflow as send_reply to send a new message (mode "new"; a post without
-        it is a reply). Returns 'sent' or 'cannot': there is no email to be not found."""
-        result = await self._reply_webhook(path, {"mode": "new", "to": to, "subject": subject, "text": text})
+        it is a reply) to `to`, with copies to `cc` and `bcc` (each addresses joined with ", "; "" for none).
+        Returns 'sent' or 'cannot': there is no email to be not found."""
+        body = {"mode": "new", "to": to, "cc": cc, "bcc": bcc, "subject": subject, "text": text}
+        result = await self._reply_webhook(path, body)
         if result not in NEW_RESULTS:
             raise EngineDown("the Reply workflow answered something unexpected")
         return result
