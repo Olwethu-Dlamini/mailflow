@@ -4,6 +4,8 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+## 1.5.0 - 2026-12-11
+
 - **Cc, Bcc and several recipients.** A new message takes several addresses in To, plus Cc and Bcc;
   a reply takes Cc and Bcc. The **Cc** and **Bcc** links open their lines, as in Gmail. At most 10
   addresses in one email; Bcc never shows in the email's headers. It works over a mailbox's own mail
