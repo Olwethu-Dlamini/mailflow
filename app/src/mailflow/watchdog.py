@@ -111,6 +111,7 @@ class Watchdog:
         self._process_warned = False  # why it cannot be (yet) was logged once
         self._replies_updated = False  # the reply workflows send new messages too (_update_replies)
         self._replies_warned = False
+        self._collectors_updated = False  # the IMAP collectors reconnect every ig.RECONNECT_MINUTES (_update_collectors)
         # Collectors that stopped again, or that n8n would not restart, and wait for their next
         # restart: workflow id → why. The status check says "Not collecting" for these.
         self.stopped: dict[str, str] = {}
@@ -155,6 +156,8 @@ class Watchdog:
                 self._warn_once("watchdog: %s cannot be brought up to date yet: %s", ig.PROCESS_NAME, error)
         if not self._replies_updated:
             self._replies_updated = await self._update_replies(workflows)
+        if not self._collectors_updated:
+            self._collectors_updated = await self._update_collectors(workflows)
         process = next((w for w in workflows if w.get("name") == ig.PROCESS_NAME), None)
         made = {saved["workflow_id"]: label for label, saved in self._store.mailboxes().items() if saved.get("workflow_id")}
         newest = await self._newest_emails() if failures else {}
@@ -294,11 +297,7 @@ class Watchdog:
                 workflow = await self._n8n.workflow(listed["id"])
                 changed = ig.reply_workflow_updates(workflow)
                 if changed is not None:
-                    body = json.dumps(workflow)
-                    # A round after n8n refused the change saves no second copy of the same workflow.
-                    if next(iter(self._store.backups(workflow["id"])), {}).get("body") != body:
-                        self._store.backup_workflow(workflow["id"], body, None, self._clock())
-                    await self._n8n.update_workflow(changed)
+                    await self._save_kept(workflow, changed)
                     log.info("watchdog: %s brought up to date for new messages, Cc and Bcc (the copy before is kept)", listed.get("name"))
                 if not ig.sends_copies(changed or workflow) and not self._replies_warned:  # changed by hand where the app would change it
                     log.warning("watchdog: %s is not a reply workflow the app knows how to change; it may not send new messages, Cc or Bcc",
@@ -308,6 +307,33 @@ class Watchdog:
                 log.warning("watchdog: %s cannot be brought up to date yet: %s", listed.get("name"), error)
                 done = False
         return done
+
+    async def _update_collectors(self, workflows: list[dict]) -> bool:
+        """Each IMAP collector, made here or by hand, gets the reconnect (ig.with_reconnect; saved first).
+        One n8n refuses is logged and the others go on; True once each was looked at."""
+        done = True
+        for listed in filter(is_collector, workflows):
+            if ig.with_reconnect(listed) is None:  # the list holds the nodes: nothing to add, nothing to read
+                continue
+            try:
+                workflow = await self._n8n.workflow(listed["id"])
+                changed = ig.with_reconnect(workflow)
+                if changed is not None:
+                    await self._save_kept(workflow, changed)
+                    log.info("watchdog: %s starts a new connection every %d minutes now (the copy before is kept)",
+                             listed.get("name"), ig.RECONNECT_MINUTES)
+            except IntegrationError as error:  # the others still go ahead; the next round tries this one again
+                log.warning("watchdog: %s cannot be brought up to date yet: %s", listed.get("name"), error)
+                done = False
+        return done
+
+    async def _save_kept(self, workflow: dict, changed: dict) -> None:
+        """Save `changed` in place of `workflow`, keeping a copy of `workflow` first. A round after n8n
+        refused the change saves no second copy of the same workflow."""
+        body = json.dumps(workflow)
+        if next(iter(self._store.backups(workflow["id"])), {}).get("body") != body:
+            self._store.backup_workflow(workflow["id"], body, None, self._clock())
+        await self._n8n.update_workflow(changed)
 
     def _warn_once(self, message: str, *args: object) -> None:
         if not self._process_warned:

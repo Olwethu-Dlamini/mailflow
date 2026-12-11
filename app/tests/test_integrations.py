@@ -135,6 +135,16 @@ def test_a_wrong_imap_password_is_refused_before_anything_is_made_in_n8n(world):
     assert not [call for call in n8n.calls if call[0] != "GET"]
 
 
+def test_an_imap_collector_starts_a_new_connection_every_half_hour():
+    made = integrations.collector_workflow("support@", {"id": "cred", "name": "MailFlow · support@"}, "proc", "errs", date(2026, 12, 1))
+    trigger = next(n for n in made["nodes"] if n["type"] == integrations.IMAP_TRIGGER)
+    assert trigger["parameters"]["options"]["forceReconnect"] == integrations.RECONNECT_MINUTES == 30
+    assert integrations.with_reconnect(made) is None  # nothing to add
+    signed_in = integrations.signed_in_collector("gmail", "team@", {"id": "cred", "name": "MailFlow · team@"}, "proc", "errs",
+                                                 datetime(2026, 12, 1, tzinfo=UTC))
+    assert integrations.with_reconnect(signed_in) is None  # it polls every minute: no connection to renew
+
+
 def test_connecting_a_mailbox_makes_a_working_collector_in_n8n(world):
     client, n8n, *_ = world
     boss = client()

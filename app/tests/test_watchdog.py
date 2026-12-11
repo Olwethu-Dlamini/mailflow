@@ -599,3 +599,26 @@ def test_a_round_lists_the_workflows_once_and_a_notify_failure_is_logged_once(wo
     told.n8n.workflows[reply] = saved
     told.round(NOW + 3 * MINUTE)
     assert NOTIFY_NAME in {w["name"] for w in told.n8n.workflows.values()}
+
+
+def imap_options(workflow: dict) -> dict:
+    trigger = next(n for n in workflow["nodes"] if n["type"] == integrations.IMAP_TRIGGER)
+    return trigger.setdefault("parameters", {}).setdefault("options", {})
+
+
+def test_imap_collectors_made_before_1_5_1_reconnect_every_half_hour_once_and_are_kept_first(world):
+    """n8n's IMAP trigger sat on a dead connection without a word (10-11 Dec 2026): a reconnect every
+    half hour ends such a spell. Collectors made here and by hand get it; one set by hand is kept."""
+    older = {wid: copy.deepcopy(w) for wid, w in world.n8n.workflows.items() if integrations.with_reconnect(w) is not None}
+    assert {"coll-221", "coll-hello"} <= older.keys()
+    imap_options(world.n8n.workflows["coll-hello"])["forceReconnect"] = 10  # an admin's own choice
+    del older["coll-hello"]
+    world.round()
+    for workflow_id, before in older.items():
+        assert imap_options(world.n8n.workflows[workflow_id])["forceReconnect"] == integrations.RECONNECT_MINUTES
+        (backup,) = world.store.backups(workflow_id)
+        assert json.loads(backup["body"])["nodes"] == before["nodes"]
+    assert imap_options(world.n8n.workflows["coll-hello"])["forceReconnect"] == 10 and world.store.backups("coll-hello") == []
+    restarted = Watchdog(N8nAdmin(SETTINGS, transport=httpx.MockTransport(world.n8n)), world.engine, world.store, lambda: world.now)
+    asyncio.run(restarted.check())  # a later start finds nothing left to add
+    assert all(len(world.store.backups(workflow_id)) == 1 for workflow_id in older)
