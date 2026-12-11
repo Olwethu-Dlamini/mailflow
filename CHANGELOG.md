@@ -4,6 +4,14 @@ All notable changes to MailFlow. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
+- **Cc, Bcc and several recipients.** A new message takes several addresses in To, plus Cc and Bcc;
+  a reply takes Cc and Bcc. The **Cc** and **Bcc** links open their lines, as in Gmail. At most 10
+  addresses in one email; Bcc never shows in the email's headers. It works over a mailbox's own mail
+  server and through n8n for Gmail and Microsoft 365: on start, MailFlow updates the reply workflows
+  in n8n (keeping a copy of each first).
+- **Bigger reply and new message.** An arrows button makes the reply box or the new message window
+  bigger (the window moves to the middle of the screen), and back; each stays the size you left it.
+
 ## 1.4.1 - 2026-12-10
 
 - **A new message names its recipient.** The To box takes `Name <address>` as well as an address; a

@@ -77,10 +77,13 @@ snooze.
 
 **Reply and new message.** The reply arrow on the email (or `R`) opens the reply in place of the
 comment bar; it is sent in the same conversation and the email moves to Later. **+** (or `C`) opens
-a new message: pick the mailbox it goes from (those that can send), one recipient (an address, or
-`Name <address>`), a subject and the text. Typed as a bare address, it gets the name that person signs
-their emails with, when MailFlow has one. What you type in either is kept as a draft in this browser
-until it is sent.
+a new message: pick the mailbox it goes from (those that can send), the recipients, a subject and the
+text. To takes several addresses separated by commas, each an address or `Name <address>`; a bare
+address gets the name that person signs their emails with, when MailFlow has one. **Cc** and **Bcc**
+(links on the To line of a new message, and on the reply's top line) open a line for copies and
+blind copies; at most 10 addresses go in one email. The arrows icon makes the reply box or the new
+message window bigger, and back; each stays the size you left it. What you type in either is kept as
+a draft in this browser until it is sent.
 
 **The app panel.** **Contact**: the sender, their type, first email, how many they sent, their usual
 topic, and their conversations (a click opens one). **AI**: the summary, the next step, and the
