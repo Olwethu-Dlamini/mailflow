@@ -638,6 +638,12 @@ email`. The live collectors both use IMAP (AS-BUILT). Settings builds new ones e
 [`n8n/collector-gmail-imap.json`](../n8n/collector-gmail-imap.json), with `MailFlow · Errors` as
 their error workflow.
 
+**A new connection every 30 minutes** (1.5.1): on 10-11 Dec 2026 the 22112002 collector sat on a
+dead IMAP connection for hours: no error, *active* in n8n, nothing collected, until it was saved
+again. So every IMAP collector sets the trigger's *Force Reconnect Every Minutes* to 30
+(`RECONNECT_MINUTES`); on start the watchdog adds it to collectors made before, by the app or by hand
+(one backup each, once), and keeps a value an admin set.
+
 **Why a separate POP3 path:** the old work server (IMail 8.22) has no IMAP IDLE, and n8n's IMAP
 trigger never fired on it (tested 2026-10-15, DDOService build log). `mail-poll` reads it over
 POP3 instead and already posts every new email to n8n.

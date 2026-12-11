@@ -17,7 +17,8 @@
         "format": "resolved",
         "options": {
           "customEmailConfig": "[\"ALL\", [\"SINCE\", \"16-Nov-2026\"]]",
-          "trackLastMessageId": true
+          "trackLastMessageId": true,
+          "forceReconnect": 30
         }
       },
       "credentials": {

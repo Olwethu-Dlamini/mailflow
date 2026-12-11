@@ -531,12 +531,30 @@ def collector_workflow(label: str, credential: dict, process_id: str, errors_id:
             "postProcessAction": "nothing",
             "downloadAttachments": False,
             "format": "resolved",
-            "options": {"customEmailConfig": _sent_since(since), "trackLastMessageId": True},
+            "options": {"customEmailConfig": _sent_since(since), "trackLastMessageId": True, "forceReconnect": RECONNECT_MINUTES},
         },
         "credentials": {"imap": {"id": credential["id"], "name": credential["name"]}},
     }
     fields = {**PARSED, ATTACHMENTS: BINARY_NAMES}
     return _collector(f"MailFlow · From {label} (IMAP)", trigger, label, "imap", fields, process_id, errors_id)
+
+
+# n8n's IMAP trigger can sit on a dead connection without a word: no error, "active" in n8n, nothing
+# collected (seen live on 10-11 Dec 2026 until it was saved again). It starts a new one this often.
+RECONNECT_MINUTES = 30
+
+
+def with_reconnect(workflow: dict) -> dict | None:
+    """A copy of the collector whose IMAP trigger starts a new connection every RECONNECT_MINUTES, or None
+    when it has a reconnect already (one set by hand is kept) or reads no IMAP (the signed-in kinds poll)."""
+    needs = [i for i, n in enumerate(workflow.get("nodes", [])) if n.get("type") == IMAP_TRIGGER
+             and "forceReconnect" not in (n.get("parameters") or {}).get("options", {})]
+    if not needs:
+        return None
+    changed = copy.deepcopy(workflow)
+    for i in needs:
+        changed["nodes"][i].setdefault("parameters", {}).setdefault("options", {})["forceReconnect"] = RECONNECT_MINUTES
+    return changed
 
 
 def signed_in_collector(kind: str, label: str, credential: dict, process_id: str, errors_id: str, since: datetime, shared: str = "") -> dict:
