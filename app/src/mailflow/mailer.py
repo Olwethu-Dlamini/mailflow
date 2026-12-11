@@ -10,6 +10,7 @@ import imaplib
 import re
 import smtplib
 import ssl
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, getaddresses, make_msgid
@@ -22,6 +23,9 @@ MESSAGE_ID = re.compile(r"<[^<>\s]+@[^<>\s]+>")
 # domain is dot-separated labels and the pattern is anchored, so it has one way to match and stays
 # linear on any input.
 ADDRESS = re.compile(r'\A[^@\s<>,;:"()\[\]\\]+@[^@\s<>,;:"()\[\]\\.]+(?:\.[^@\s<>,;:"()\[\]\\.]+)+\Z')
+SEPARATORS = re.compile(r",[\s,]*")  # a comma and any gaps and further commas after it (linear: starts at a comma only)
+MAX_TYPED = 4000  # characters in one To, Cc or Bcc field
+MAX_RECIPIENTS = 10  # addresses in one email, To, Cc and Bcc together
 NOT_ASCII = "The sign-in or password has characters the mail server cannot take: mail servers expect plain ASCII."
 
 # The classes used to connect; tests put stand-ins here.
@@ -127,8 +131,16 @@ def check_smtp(smtp: Smtp, password: str) -> None:
     _smtp_errors(smtp, sign_in)
 
 
-def reply_message(smtp: Smtp, to_name: str, to_address: str, subject: str, message_id: str, text: str) -> EmailMessage:
-    """The reply as it will leave: from the mailbox, to the sender, "Re:" the subject, in the thread."""
+def _people(people: Sequence[tuple[str, str]]) -> str:
+    """A To or Cc header's value: each person as "Name <address>" (or the bare address), comma-separated."""
+    return ", ".join(formataddr((_one_line(name), address)) for name, address in people)
+
+
+def reply_message(
+    smtp: Smtp, to_name: str, to_address: str, subject: str, message_id: str, text: str, cc: Sequence[tuple[str, str]] = (),
+) -> EmailMessage:
+    """The reply as it will leave: from the mailbox, to the sender (and `cc`, as (name, address)), "Re:"
+    the subject, in the thread. Blind copies are never in the headers: send names them in the envelope only."""
     to_address = to_address.strip()
     if not ADDRESS.fullmatch(to_address):
         raise MailError("This email has no sender address to answer.")
@@ -137,6 +149,8 @@ def reply_message(smtp: Smtp, to_name: str, to_address: str, subject: str, messa
     try:
         message["From"] = formataddr((_one_line(smtp.from_name), smtp.from_address))
         message["To"] = formataddr((_one_line(to_name), to_address))
+        if cc:
+            message["Cc"] = _people(cc)
         message["Subject"] = subject if subject.lower().startswith("re:") else f"Re: {subject}"
     except ValueError:  # an encoded name or subject that decodes to a line break
         raise MailError("This email's sender name or subject cannot go into a reply. Answer it from your mail app.") from None
@@ -150,27 +164,48 @@ def reply_message(smtp: Smtp, to_name: str, to_address: str, subject: str, messa
     return message
 
 
-def recipient(typed: str) -> tuple[str, str]:
-    """One recipient, typed as an address or as "Name <address>": (name, address), or ("", "") when the
-    text is not exactly one address."""
-    if len(typed) > 998:  # longer than any one header line (RFC 5322); parsing megabytes would stall the server
-        return "", ""
+def recipients(typed: str) -> list[tuple[str, str]] | None:
+    """The recipients typed in one field (To, Cc or Bcc): addresses or "Name <address>", separated by commas
+    or semicolons, as (name, address); [] for none; None when the text does not parse or a part is not
+    one plain address."""
+    if len(typed) > MAX_TYPED:  # parsing megabytes would stall the server
+        return None
+    # getaddresses takes commas only, and reads an empty part ("bea@x.example, " while typing, or ", ,")
+    # like one it could not parse: ("", ""). So the gaps go first, and every ("", "") left is a bad part.
+    typed = SEPARATORS.sub(", ", typed.replace(";", ",")).strip(", \t\r\n")
+    if not typed:
+        return []
     found = getaddresses([typed])
-    if len(found) != 1 or not ADDRESS.fullmatch(found[0][1]):
-        return "", ""
-    return _one_line(found[0][0])[:100], found[0][1]
+    if not all(ADDRESS.fullmatch(address) for _, address in found):
+        return None
+    return [(_one_line(name)[:100], address) for name, address in found]
 
 
-def new_message(smtp: Smtp, to_name: str, to_address: str, subject: str, text: str) -> EmailMessage:
-    """A new email as it will leave: from the mailbox, to one address, in no thread. The To line carries
-    the name when there is one: a bare To from a numbers-only domain (22112002.xyz) counts towards spam."""
-    to_address = to_address.strip()
-    if not ADDRESS.fullmatch(to_address):
-        raise MailError("Write one email address.")
+def without_repeats(*fields: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    """The fields (To, Cc, Bcc in that order) with each address only the first time it comes, whatever its case."""
+    seen: set[str] = set()
+    kept = []
+    for people in fields:
+        kept.append([])
+        for name, address in people:
+            if address.lower() not in seen:
+                seen.add(address.lower())
+                kept[-1].append((name, address))
+    return kept
+
+
+def new_message(smtp: Smtp, to: Sequence[tuple[str, str]], cc: Sequence[tuple[str, str]], subject: str, text: str) -> EmailMessage:
+    """A new email as it will leave: from the mailbox, to `to` and `cc` ((name, address) each), in no thread.
+    The To line carries names when there are some: a bare To from a numbers-only domain (22112002.xyz)
+    counts towards spam. Blind copies are never in the headers: send names them in the envelope only."""
+    if not to or not all(ADDRESS.fullmatch(address) for _, address in (*to, *cc)):
+        raise MailError("Write at least one address in To.")
     message = EmailMessage()
     try:
         message["From"] = formataddr((_one_line(smtp.from_name), smtp.from_address))
-        message["To"] = formataddr((_one_line(to_name), to_address))
+        message["To"] = _people(to)
+        if cc:
+            message["Cc"] = _people(cc)
         message["Subject"] = _one_line(subject) or "(no subject)"
     except ValueError:  # a name or subject that decodes to a line break
         raise MailError("This name or subject cannot go into an email.") from None
@@ -180,13 +215,13 @@ def new_message(smtp: Smtp, to_name: str, to_address: str, subject: str, text: s
     return message
 
 
-def send(smtp: Smtp, password: str, message: EmailMessage, to_address: str) -> None:
-    """Deliver to `to_address` only: the one reply_message checked, whatever the To header holds."""
+def send(smtp: Smtp, password: str, message: EmailMessage, recipients: list[str]) -> None:
+    """Deliver to exactly `recipients` (To, Cc and Bcc addresses, as checked), never to what the headers say."""
 
     def deliver():
         server = _open_smtp(smtp, password)
         try:
-            server.send_message(message, from_addr=smtp.from_address, to_addrs=[to_address.strip()])
+            server.send_message(message, from_addr=smtp.from_address, to_addrs=list(recipients))
         finally:
             server.quit()
 

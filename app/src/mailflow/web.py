@@ -140,6 +140,8 @@ class StatusChange(BaseModel):
 
 class Reply(BaseModel):
     text: str
+    cc: str = ""   # addresses, as typed (mailer.recipients)
+    bcc: str = ""
 
 
 class Assign(BaseModel):
@@ -164,9 +166,11 @@ class NewComment(BaseModel):
 
 class NewMessage(BaseModel):
     mailbox: str
-    to: str
+    to: str  # addresses, as typed (mailer.recipients)
     subject: str
     text: str
+    cc: str = ""
+    bcc: str = ""
 
 
 STATUS_DONE_TEXT = {"open": "reopened it", "waiting": "marked it Waiting on customer", "done": "marked it Done"}
@@ -203,6 +207,27 @@ def _reply_subject(subject) -> str:
     """The subject a reply goes out with, as mailer.reply_message writes it."""
     subject = " ".join(str(subject or "").split()) or "(no subject)"
     return subject if subject.lower().startswith("re:") else f"Re: {subject}"
+
+
+def _typed(field: str, typed: str) -> list[tuple[str, str]]:
+    """The recipients typed in the To, Cc or Bcc field (mailer.recipients); ApiError naming the field."""
+    found = mailer.recipients(typed)
+    if found is None:
+        raise ApiError(400, f"Check the addresses in {field}.")
+    return found
+
+
+def _limited(*fields: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    """To, Cc and Bcc with each address once; ApiError when more than mailer.MAX_RECIPIENTS are left."""
+    kept = mailer.without_repeats(*fields)
+    if sum(map(len, kept)) > mailer.MAX_RECIPIENTS:
+        raise ApiError(400, "At most 10 addresses in one email (To, Cc and Bcc together).")
+    return kept
+
+
+def _plain(people: list[tuple[str, str]]) -> str:
+    """The addresses alone, as n8n's workflows and the sent table take them."""
+    return ", ".join(address for _, address in people)
 
 
 def _reset_message(smtp: Smtp, user: User, link: str) -> EmailMessage:
@@ -539,7 +564,7 @@ def create_app(
             log.warning("no reset link for account %d: its email is not a plain address", user.id)
             return
         try:
-            mailer.send(smtp, vault.open(saved["smtp_secret"]), _reset_message(smtp, user, f"{settings.site_origin}/reset#{token}"), user.email)
+            mailer.send(smtp, vault.open(saved["smtp_secret"]), _reset_message(smtp, user, f"{settings.site_origin}/reset#{token}"), [user.email])
         except (MailError, VaultLocked) as error:
             log.warning("reset link for %s not sent from %s: %s", user.email, saved["label"], error)
             return
@@ -891,49 +916,54 @@ def create_app(
         text = body.text.strip()
         if not text or len(text) > MAX_REPLY:
             raise ApiError(400, "Write a reply first (at most 20,000 characters).")
+        cc, bcc = _typed("Cc", body.cc), _typed("Bcc", body.bcc)
         row = await _row(row_id, user)
+        sender = (row.get("from_address") or "").strip()
+        # The sender counts too: copying them again changes nothing, and they are one of the ten.
+        _, cc, bcc = _limited([(row.get("from_name") or "", sender)] if sender else [], cc, bcc)
         mailbox = row.get("mailbox") or ""
         saved = store.mailbox(mailbox) or {}
         if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox
-            await _reply_in_n8n(row, text, reply_path(mailbox), "Gmail" if saved["kind"] == "gmail" else "Outlook")
+            await _reply_in_n8n(row, text, reply_path(mailbox), "Gmail" if saved["kind"] == "gmail" else "Outlook", cc, bcc)
         elif saved.get("smtp"):
-            await _reply_over_smtp(row, saved, text)
+            await _reply_over_smtp(row, saved, text, await _named(user, cc), bcc)
         elif mailbox in REPLY_MAILBOXES:
-            await _reply_in_n8n(row, text, "", "Gmail")
+            await _reply_in_n8n(row, text, "", "Gmail", cc, bcc)
         else:
             raise ApiError(400, "Replies from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
-        store.add_sent(row_id, mailbox, (row.get("from_address") or "").strip(), _reply_subject(row.get("subject")), text, user.id, clock())
+        store.add_sent(row_id, mailbox, sender, _reply_subject(row.get("subject")), text, user.id, clock())
         store.unsnooze(row_id)  # answered: it waits on the customer now, not on a time
         _note(row_id, user, "sent a reply")
         log.info("%s replied to email %d", user.email, row_id)
         return {"result": "sent"}
 
-    async def _reply_in_n8n(row: dict, text: str, path: str, where: str) -> None:
+    async def _reply_in_n8n(row: dict, text: str, path: str, where: str, cc: list, bcc: list) -> None:
         # The id goes into the reply workflow's search: only a well-formed Message-ID, never search
         # words a sender put in the header.
         if not mailer.MESSAGE_ID.fullmatch(str(row.get("message_id") or "")):
             raise ApiError(400, f"Not sent: this email has no usable Message-ID. Answer it from {where}.")
-        result = await engine.send_reply(row["id"], row["message_id"], text, path)
+        result = await engine.send_reply(row["id"], row["message_id"], text, path, cc=_plain(cc), bcc=_plain(bcc))
         if result == "not_found":
             raise ApiError(404, f"Not sent: this email could not be found in {where}.")
         if result == "cannot":
             raise ApiError(400, "Not sent: n8n refused this reply.")
 
-    async def _send_over_smtp(saved: dict, message_for: Callable[[Smtp], EmailMessage], to_address: str) -> None:
-        """Send the message made for the mailbox's SMTP set-up (`saved`); ApiError when it did not go."""
+    async def _send_over_smtp(saved: dict, message_for: Callable[[Smtp], EmailMessage], recipients: list[str]) -> None:
+        """Send the message made for the mailbox's SMTP set-up (`saved`) to exactly `recipients` (To, Cc
+        and Bcc addresses); ApiError when it did not go."""
         smtp = Smtp(**json.loads(saved["smtp"]))
         try:
             message = message_for(smtp)
             password = vault.open(saved["smtp_secret"])
-            await asyncio.to_thread(mailer.send, smtp, password, message, to_address)
+            await asyncio.to_thread(mailer.send, smtp, password, message, recipients)
         except (MailError, VaultLocked) as error:
             raise ApiError(400, f"Not sent: {error}") from None
 
-    async def _reply_over_smtp(row: dict, saved: dict, text: str) -> None:
+    async def _reply_over_smtp(row: dict, saved: dict, text: str, cc: list, bcc: list) -> None:
         to_address = (row.get("from_address") or "").strip()
         await _send_over_smtp(saved, lambda smtp: mailer.reply_message(
-            smtp, row.get("from_name") or "", to_address, row.get("subject") or "", row.get("message_id") or "", text,
-        ), to_address)
+            smtp, row.get("from_name") or "", to_address, row.get("subject") or "", row.get("message_id") or "", text, cc,
+        ), [to_address, *(address for _, address in (*cc, *bcc))])
         try:  # sent: from here on a failure must not read as "not sent", or a retry sends it twice
             await engine.set_status(row["id"], "waiting")
         except EngineDown as error:
@@ -1018,22 +1048,26 @@ def create_app(
 
     # new messages
 
-    async def _known_name(user: User, address: str) -> str:
-        """The name `address` signs with in the emails `user` sees; "" when n8n cannot be read just now
-        (the message still goes, with the bare address)."""
+    async def _named(user: User, people: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """People with a missing name filled in as they sign their emails, in the emails `user` sees;
+        as they are when n8n cannot be read just now (the email still goes, with bare addresses)."""
+        if all(name for name, _ in people):
+            return people
         try:
             rows = await engine.recent_rows()
         except EngineDown:
-            return ""
+            return people
         seen = visible(user)
-        return queue.known_name([r for r in rows if _shows(seen, r)], address)
+        rows = [r for r in rows if _shows(seen, r)]
+        return [(name or queue.known_name(rows, address), address) for name, address in people]
 
     @app.post("/api/messages")
     async def new_message(body: NewMessage, user: User = Depends(current_user)):
-        to_name, to = mailer.recipient(body.to)
-        subject, text = " ".join(body.subject.split()), body.text.strip()
+        to, cc, bcc = _typed("To", body.to), _typed("Cc", body.cc), _typed("Bcc", body.bcc)
         if not to:
-            raise ApiError(400, "Write one email address.")
+            raise ApiError(400, "Write at least one address in To.")
+        to, cc, bcc = _limited(to, cc, bcc)
+        subject, text = " ".join(body.subject.split()), body.text.strip()
         if not subject or len(subject) > MAX_SUBJECT:
             raise ApiError(400, "Write a subject (at most 300 characters).")
         if not text or len(text) > MAX_REPLY:
@@ -1043,18 +1077,21 @@ def create_app(
             raise ApiError(404, "This mailbox was not found.")
         saved = store.mailbox(label) or {}
         result = "sent"
-        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox; it takes the address only
-            result = await engine.send_new(reply_path(label), to, subject, text)
+        if saved.get("kind") in OAUTH_KINDS:  # its own reply workflow, signed in as the mailbox; it takes addresses only
+            result = await engine.send_new(reply_path(label), _plain(to), subject, text, cc=_plain(cc), bcc=_plain(bcc))
         elif saved.get("smtp"):
-            to_name = to_name or await _known_name(user, to)
-            await _send_over_smtp(saved, lambda smtp: mailer.new_message(smtp, to_name, to, subject, text), to)
+            named = await _named(user, [*to, *cc])  # one read of the rows for both lines
+            named_to, named_cc = named[:len(to)], named[len(to):]
+            await _send_over_smtp(
+                saved, lambda smtp: mailer.new_message(smtp, named_to, named_cc, subject, text),
+                [address for _, address in (*to, *cc, *bcc)])
         elif label in REPLY_MAILBOXES:
-            result = await engine.send_new("", to, subject, text)
+            result = await engine.send_new("", _plain(to), subject, text, cc=_plain(cc), bcc=_plain(bcc))
         else:
             raise ApiError(400, "New messages from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes.")
         if result != "sent":
             raise ApiError(400, "Not sent: n8n refused this message.")
-        store.add_sent(None, label, to, subject, text, user.id, clock())
+        store.add_sent(None, label, _plain(to), subject, text, user.id, clock())
         log.info("%s sent a new message from %s", user.email, label)
         return {"result": "sent"}
 
