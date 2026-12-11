@@ -52,7 +52,7 @@ class FakeEngine:
         self.replies = []
         self.reply_paths = []  # the webhook each reply went to ("" for MailFlow · Reply)
         self.reply_result = "sent"
-        self.new_messages = []  # (path, to, subject, text) of each new message sent through n8n
+        self.new_messages = []  # (path, to, subject, text, cc, bcc) of each new message sent through n8n
         self.new_result = "sent"
         self.stale = False
         self.ready = True
@@ -93,15 +93,15 @@ class FakeEngine:
         self.fields.append((row_id, data))
         next(r for r in self.rows if r["id"] == row_id).update(data)
 
-    async def send_reply(self, row_id, message_id, text, path=""):
+    async def send_reply(self, row_id, message_id, text, path="", cc="", bcc=""):
         self._check()
-        self.replies.append((message_id, text))
+        self.replies.append((message_id, text, cc, bcc))
         self.reply_paths.append(path)
         return self.reply_result
 
-    async def send_new(self, path, to, subject, text):
+    async def send_new(self, path, to, subject, text, cc="", bcc=""):
         self._check()
-        self.new_messages.append((path, to, subject, text))
+        self.new_messages.append((path, to, subject, text, cc, bcc))
         return self.new_result
 
 
@@ -249,7 +249,7 @@ def test_reply_refuses_empty_text_and_passes_the_message_id(world):
     login(client)
     assert client.post("/api/emails/1/reply", json={"text": "   "}, headers=H).status_code == 400
     assert client.post("/api/emails/1/reply", json={"text": "Refund done"}, headers=H).json() == {"result": "sent"}
-    assert engine.replies == [("<a@x>", "Refund done")]
+    assert engine.replies == [("<a@x>", "Refund done", "", "")]
     engine.reply_result = "not_found"
     assert client.post("/api/emails/1/reply", json={"text": "again"}, headers=H).status_code == 404
 
@@ -580,22 +580,25 @@ def test_a_new_message_from_gmail_or_a_signed_in_mailbox_goes_through_n8n(sendin
     assert client.post("/api/messages", json=message(mailbox="gmail"), headers=H).status_code == 200
     assert client.post("/api/messages", json=message(mailbox="team@"), headers=H).status_code == 200
     assert engine.new_messages == [
-        ("", "bea@client.example", "Your order", "It ships today."),
-        (reply_path("team@"), "bea@client.example", "Your order", "It ships today."),
+        ("", "bea@client.example", "Your order", "It ships today.", "", ""),
+        (reply_path("team@"), "bea@client.example", "Your order", "It ships today.", "", ""),
     ]
     assert [row["mailbox"] for row in sent_rows(store)] == ["gmail", "team@"]
 
 
 @pytest.mark.parametrize(("changes", "said"), [
-    ({"to": "two@client.example, three@client.example"}, "Write one email address."),
-    ({"to": "Bea <bea@client.example>, Cid <cid@client.example>"}, "Write one email address."),
-    ({"to": "bea"}, "Write one email address."),
+    ({"to": ""}, "Write at least one address in To."),
+    ({"to": " ; , "}, "Write at least one address in To."),
+    ({"to": "bea"}, "Check the addresses in To."),
+    ({"to": "bea@client.example cid@client.example"}, "Check the addresses in To."),
+    ({"to": "", "cc": "nope"}, "Check the addresses in Cc."),  # a field that does not parse is named first
+    ({"bcc": "cid@client.example, x@y"}, "Check the addresses in Bcc."),
     ({"subject": "  "}, "Write a subject (at most 300 characters)."),
     ({"subject": "x" * 301}, "Write a subject (at most 300 characters)."),
     ({"text": " "}, "Write a message first (at most 20,000 characters)."),
     ({"mailbox": "elsewhere@"}, "New messages from this mailbox are not set up: an admin can turn them on in Settings → Mailboxes."),
 ])
-def test_a_new_message_must_have_one_address_a_subject_text_and_a_mailbox_that_sends(sending, changes, said):
+def test_a_new_message_must_have_addresses_a_subject_text_and_a_mailbox_that_sends(sending, changes, said):
     client, engine, store = sending
     response = client.post("/api/messages", json=message(**changes), headers=H)
     assert (response.status_code, response.json()) == (400, {"error": said})
@@ -613,13 +616,16 @@ def test_a_new_message_names_its_recipient_as_typed_or_as_they_sign_their_emails
     assert [row["to_address"] for row in sent_rows(store)] == ["bea@client.example", "ANN@buyer.example"]
 
 
-def test_a_crafted_address_is_refused_at_once(sending):
-    """The earlier pattern took seconds on dots and odd characters after the @ (CodeQL py/polynomial-redos)."""
+@pytest.mark.parametrize("field", ["to", "cc", "bcc"])
+def test_a_crafted_address_is_refused_at_once(sending, field):
+    """The earlier pattern took seconds on dots and odd characters after the @ (CodeQL py/polynomial-redos):
+    the longest a field may be is still parsed and checked at once, and a longer one is not parsed at all."""
     client, engine, store = sending
-    started = time.perf_counter()
-    response = client.post("/api/messages", json=message(to="a@" + ".!" * 30_000 + "@"), headers=H)
-    assert time.perf_counter() - started < 1  # the earlier pattern: about 30 s
-    assert (response.status_code, response.json()) == (400, {"error": "Write one email address."})
+    for crafted in ("a@" + ".!" * 1_990 + "@", "a@" + ".!" * 30_000 + "@"):  # just under mailer.MAX_TYPED, and far over
+        started = time.perf_counter()
+        response = client.post("/api/messages", json=message(**{field: crafted}), headers=H)
+        assert time.perf_counter() - started < 1  # the earlier pattern: about 30 s on the long one
+        assert (response.status_code, response.json()) == (400, {"error": f"Check the addresses in {field.title()}."})
 
 
 def test_a_new_message_that_did_not_go_saves_nothing(sending):
@@ -631,3 +637,91 @@ def test_a_new_message_that_did_not_go_saves_nothing(sending):
     engine.new_result = "cannot"
     assert client.post("/api/messages", json=message(mailbox="gmail"), headers=H).json() == {"error": "Not sent: n8n refused this message."}
     assert sent_rows(store) == []
+
+
+# --- several To, Cc and Bcc ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("typed", "found"), [
+    ("", []),
+    (" ; , ", []),
+    ("bea@client.example,", [("", "bea@client.example")]),  # a separator left while typing
+    ('"Smith, Bea" <bea@client.example>; cid@client.example', [("Smith, Bea", "bea@client.example"), ("", "cid@client.example")]),
+    ("bea@client.example, , cid@client.example", [("", "bea@client.example"), ("", "cid@client.example")]),
+    ("N" * 150 + " <bea@client.example>", [("N" * 100, "bea@client.example")]),
+    ("bea", None),
+    ("Bea <bea@client.example> cid@client.example", None),
+    ("bea@client.example, cid@", None),
+    ("bea@client.example," * 300, None),  # longer than mailer.MAX_TYPED
+])
+def test_a_recipient_field_reads_as_addresses_or_names_and_addresses(typed, found):
+    assert mailer.recipients(typed) == found
+
+
+def test_a_new_message_goes_to_several_people_with_copies_and_blind_copies_only_in_the_envelope(sending):
+    client, engine, store = sending
+    sent = client.post("/api/messages", json=message(
+        to="Bea <bea@client.example>, cid@client.example; ann@buyer.example",
+        cc="Dee <dee@client.example>", bcc="boss@ourco.example"), headers=H)
+    assert sent.status_code == 200, sent.text
+    email = FakeSmtp.sent[-1]
+    # Ann wrote to us, so she is named as she signs; Cid never did.
+    assert email["To"] == "Bea <bea@client.example>, cid@client.example, Ann Buyer <ann@buyer.example>"
+    assert email["Cc"] == "Dee <dee@client.example>"
+    assert email["Bcc"] is None and "boss@ourco.example" not in email.as_string()
+    assert FakeSmtp.recipients == [
+        ["bea@client.example", "cid@client.example", "ann@buyer.example", "dee@client.example", "boss@ourco.example"]]
+    assert sent_rows(store)[0]["to_address"] == "bea@client.example, cid@client.example, ann@buyer.example"
+
+
+def test_an_address_in_two_fields_goes_once_and_counts_once(sending):
+    client, engine, store = sending
+    ten = [f"p{n}@client.example" for n in range(10)]
+    sent = client.post("/api/messages", json=message(
+        to=", ".join(ten), cc="P0@CLIENT.example, Ann Buyer <ann@buyer.example>", bcc="ann@buyer.example, p9@client.example"), headers=H)
+    assert sent.status_code == 400  # Ann is the eleventh
+    sent = client.post("/api/messages", json=message(
+        to=", ".join(ten[:9]), cc="P0@CLIENT.example, Ann Buyer <ann@buyer.example>", bcc="ANN@buyer.example, p8@client.example"), headers=H)
+    assert sent.status_code == 200, sent.text
+    assert FakeSmtp.sent[-1]["Cc"] == "Ann Buyer <ann@buyer.example>"
+    assert FakeSmtp.recipients == [[*ten[:9], "ann@buyer.example"]]
+
+
+def test_eleven_addresses_are_refused(sending):
+    client, engine, store = sending
+    many = [f"p{n}@client.example" for n in range(11)]
+    for fields in ({"to": ", ".join(many)}, {"to": ", ".join(many[:6]), "cc": ", ".join(many[6:9]), "bcc": ", ".join(many[9:])}):
+        refused = client.post("/api/messages", json=message(**fields), headers=H)
+        assert (refused.status_code, refused.json()) == (400, {"error": "At most 10 addresses in one email (To, Cc and Bcc together)."})
+    # A reply's To (the sender) is one of the ten.
+    refused = client.post("/api/emails/2/reply", json={"text": "Hi", "cc": ", ".join(many[:9]), "bcc": "boss@ourco.example"}, headers=H)
+    assert refused.json() == {"error": "At most 10 addresses in one email (To, Cc and Bcc together)."}
+    assert FakeSmtp.sent == [] and sent_rows(store) == []
+
+
+def test_a_reply_over_smtp_copies_and_blind_copies_as_asked(sending):
+    client, engine, store = sending
+    refused = client.post("/api/emails/2/reply", json={"text": "Hi", "cc": "cid@client.example, nope"}, headers=H)
+    assert (refused.status_code, refused.json()) == (400, {"error": "Check the addresses in Cc."})
+    sent = client.post("/api/emails/2/reply", json={
+        "text": "Here is the quote.", "cc": "ANN@buyer.example; Cid <cid@client.example>", "bcc": "boss@ourco.example"}, headers=H)
+    assert sent.status_code == 200, sent.text
+    email = FakeSmtp.sent[-1]
+    assert (email["To"], email["Cc"], email["In-Reply-To"]) == ("Ann Buyer <ann@buyer.example>", "Cid <cid@client.example>", "<b@x>")
+    assert email["Bcc"] is None and "boss@ourco.example" not in email.as_string()
+    assert FakeSmtp.recipients == [["ann@buyer.example", "cid@client.example", "boss@ourco.example"]]
+    assert sent_rows(store)[0]["to_address"] == "ann@buyer.example"
+
+
+def test_n8n_gets_the_copies_and_blind_copies_as_plain_addresses(sending):
+    client, engine, store = sending
+    sent = client.post("/api/messages", json=message(
+        mailbox="gmail", to="Bea <bea@client.example>; cid@client.example", cc="Dee <dee@client.example>, eve@client.example",
+        bcc="boss@ourco.example"), headers=H)
+    assert sent.status_code == 200, sent.text
+    assert engine.new_messages == [("", "bea@client.example, cid@client.example", "Your order", "It ships today.",
+                                    "dee@client.example, eve@client.example", "boss@ourco.example")]
+    replied = client.post("/api/emails/1/reply", json={"text": "Refund done", "cc": "Dee <dee@client.example>", "bcc": "boss@ourco.example"}, headers=H)
+    assert replied.status_code == 200, replied.text
+    assert engine.replies == [("<a@x>", "Refund done", "dee@client.example", "boss@ourco.example")]
+    assert FakeSmtp.sent == []
