@@ -14,7 +14,7 @@ Microsoft Outlook Trigger → MailFlow shape → Process email
 
 - Lessons 2-4 done.
 - A Microsoft 365 / Entra administrator. Send them this list (from
-  [WHAT-I-NEED.md §3](../WHAT-I-NEED.md#microsoft-365-lesson-8)):
+  [WHAT-I-NEED.md §3](../WHAT-I-NEED.md#microsoft-365)):
   1. Register an app called `MailFlow` in Microsoft Entra.
   2. Give it the **Mail.Read** *application* permission and grant **admin consent**.
   3. Restrict it to the MailFlow mailboxes only (Exchange application access rules), not every
