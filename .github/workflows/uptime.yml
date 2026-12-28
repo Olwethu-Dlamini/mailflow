@@ -28,7 +28,7 @@ jobs:
       - name: Nothing to check
         if: env.UPTIME_URLS == ''
         run: echo "No UPTIME_URLS repository variable; nothing to check."
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.UPTIME_URLS != ''
         with:
           sparse-checkout: tools/uptime
